@@ -1,0 +1,32 @@
+>mode,core
+>type,common
+
+#include "core_mod.class"
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////////
+// you should keep these defaults cfg in core_mod and always include them in your mods this is to prevent the game from hitching when it needs to execute them
+rawfile,mod.cfg
+rawfile,cp_mod.cfg
+rawfile,mp_mod.cfg
+rawfile,zm_mod.cfg
+// note that if you make changes in the cfg, you need to build this fastfile for the game to get the latest
+///////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+
+rawfile,ui/leveling/custom_menus.lua
+rawfile,ui/leveling/leveling.lua
+rawfile,ui/leveling/leveling_hud.lua
+rawfile,ui/util/T7Overcharged.lua
+rawfile,ui/util/T7OverchargedUtil.lua
+rawfile,ui/uieditor/menus/spinner.lua
+
+
+scriptparsetree,scripts/shared/rank_shared.gsc
+
+scriptparsetree,scripts/shared/leveling.gsc
+scriptparsetree,scripts/shared/leveling.csc
+scriptparsetree,scripts/shared/load_shared.gsc
+scriptparsetree,scripts/shared/load_shared.csc
+scriptparsetree,scripts/cp/_cp_mod.csc
+
+

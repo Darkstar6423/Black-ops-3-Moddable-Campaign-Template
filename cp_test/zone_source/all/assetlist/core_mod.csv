@@ -1,0 +1,17 @@
+rawfile,cp_mod.cfg
+rawfile,mod.cfg
+rawfile,mp_mod.cfg
+rawfile,ui/leveling/custom_menus.lua
+rawfile,ui/leveling/leveling.lua
+rawfile,ui/leveling/leveling_hud.lua
+rawfile,ui/uieditor/menus/spinner.lua
+rawfile,ui/util/t7overcharged.lua
+rawfile,ui/util/t7overchargedutil.lua
+rawfile,zm_mod.cfg
+scriptparsetree,scripts/cp/_cp_mod.csc
+scriptparsetree,scripts/shared/leveling.csc
+scriptparsetree,scripts/shared/leveling.gsc
+scriptparsetree,scripts/shared/load_shared.csc
+scriptparsetree,scripts/shared/load_shared.gsc
+scriptparsetree,scripts/shared/rank_shared.gsc
+keyvaluepairs,core_mod

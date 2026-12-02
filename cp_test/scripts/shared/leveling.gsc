@@ -1,0 +1,698 @@
+#using scripts\shared\system_shared;
+#using scripts\shared\clientfield_shared;
+#using scripts\shared\callbacks_shared;
+#using scripts\shared\rank_shared;
+#insert scripts\shared\shared.gsh;
+
+#namespace leveling;
+
+REGISTER_SYSTEM_EX( "leveling", &__init__, &__init__system__, undefined )
+
+function __init__()
+{
+	clientfield::register( "toplayer", "levelingxp", 1, 26, "int" );
+	clientfield::register( "toplayer", "levelingweapon", 1, 16, "int" );
+	callback::on_start_gametype( &on_start_gametype );
+	callback::on_connect( &on_player_connect );
+	callback::on_disconnect( &on_player_disconnect );
+	callback::on_spawned( &on_player_spawned );
+	callback::on_actor_killed(&on_actor_killed);
+	callback::on_vehicle_killed(&on_actor_killed);
+}
+
+function __init__system__()
+{
+	if ( isdefined( level.levelinginitialized ) )
+	{
+		return;
+	}
+	level.levelinginitialized = 1;
+}
+
+function on_start_gametype()
+{
+	level.levelingxpsynced = 0;
+	level.levelingbaseconfig = 250;
+	level.levelingstepconfig = 50;
+	level.levelingkillconfig = 50;
+	level.levelingaikillconfig = 50;
+	thread ensure_rank_curve();
+	if ( isdefined( level.rankTable ) && isdefined( level.maxRank ) )
+	{
+		iprintln( "cp_test rank table cap=" + ( level.maxRank + 1 ) + " maxxp=" + rank::getRankInfoMaxXp( level.maxRank ) );
+	}
+}
+
+function on_player_connect()
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	self.levelingdeathwatcher = 0;
+	self.levelinggranted = 0;
+	self.leveling_levelup_serial = 0;
+	self.pers["rankxp"] = 0;
+	self.pers["rank"] = 0;
+	ensure_rank_curve();
+	self thread bootstrap_saved_xp();
+}
+
+function bootstrap_saved_xp()
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	// The native bridge publishes cp_test_leveling_xp as a string dvar, but it does so
+	// from its default save path at VM start (before Lua sets the mod path). Keep
+	// watching and adopt the real saved value once LoadXP republishes it.
+	while ( isdefined( self ) && isplayer( self ) )
+	{
+		rawXp = getdvarstring( "cp_test_leveling_xp", "" );
+		savedXp = -1;
+		if ( isdefined( rawXp ) && rawXp != "" )
+		{
+			savedXp = int( rawXp );
+		}
+		else
+		{
+			// Dvar may be typed as an int depending on how the bridge created it.
+			savedXp = getdvarint( "cp_test_leveling_xp", -1 );
+		}
+		if ( savedXp > get_xp() )
+		{
+			self.pers["rankxp"] = savedXp;
+			info = get_info();
+			rankid = info.levelnum - 1;
+			if ( rankid < 0 )
+			{
+				rankid = 0;
+			}
+			self.pers["rank"] = rankid;
+			iprintln( "cp_test adopted saved xp=" + savedXp + " rank=" + rankid );
+			self sync_client();
+		}
+		wait 0.25;
+	}
+}
+
+function on_actor_killed( params )
+{
+		if ( !sessionmodeiscampaigngame() )
+		{
+			return;
+		}
+		attacker = params.eattacker;
+		amount = level.levelingaikillconfig;
+
+
+		amount = amount * (self.maxhealth / 100);
+
+
+		if ( !isdefined( amount ) || amount < 50 )
+		{
+			amount = 50;
+		}
+		if(!isplayer(attacker) && isdefined(attacker.owner))
+		{
+			attacker = attacker.owner;
+		}
+
+		weapon = undefined;
+		if ( isdefined( params.weapon ) )
+		{
+			weapon = params.weapon;
+		}
+		else if ( isdefined( params.einflictor ) && isdefined( params.einflictor.weapon ) )
+		{
+			weapon = params.einflictor.weapon;
+		}
+		else if ( isdefined( attacker ) && isplayer( attacker ) )
+		{
+			weapon = attacker getcurrentweapon();
+		}
+
+		attacker award_xp( amount, weapon );
+}
+
+
+function on_player_disconnect()
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	self.levelingkillwatcher = 0;
+	self clear_levelup();
+}
+
+function on_player_spawned()
+{
+	if ( !sessionmodeiscampaigngame() )
+	{
+		return;
+	}
+	self clear_levelup();
+	self sync_client();
+	self thread give_purchased_cybercores();
+}
+
+
+function get_native_saved_xp()
+{
+	// Native publishes the saved XP here. Depending on how the dvar was first
+	// created it can be typed as a string or as an int, so try both.
+	raw = getdvarstring( "cp_test_leveling_xp", "" );
+	if ( isdefined( raw ) && raw != "" )
+	{
+		return int( raw );
+	}
+	return getdvarint( "cp_test_leveling_xp", -1 );
+}
+
+function get_xp()
+{
+	xp = 0;
+	if ( isdefined( self ) && isdefined( self.pers["rankxp"] ) )
+	{
+		xp = self.pers["rankxp"];
+	}
+	// The game's rank code can reset pers["rankxp"] on its own connect callback.
+	// Always keep at least the value native loaded from the save file, or awards
+	// will restart from 0 and never climb past the saved total.
+	nativeXp = get_native_saved_xp();
+	if ( nativeXp > xp )
+	{
+		xp = nativeXp;
+	}
+	if ( xp < 0 )
+	{
+		xp = 0;
+	}
+	return xp;
+}
+
+function get_rank()
+{
+	rank = 0;
+	if ( isdefined( self ) && isdefined( self.pers["rank"] ) )
+	{
+		rank = self.pers["rank"];
+	}
+	if ( rank < 0 )
+	{
+		rank = 0;
+	}
+	return rank;
+}
+
+function load_saved_xp()
+{
+	return get_xp();
+}
+
+function save_saved_xp( value )
+{
+	if ( !isdefined( self ) )
+	{
+		return;
+	}
+	self.pers["rankxp"] = value;
+	rankid = get_info().levelnum - 1;
+	if ( rankid < 0 )
+	{
+		rankid = 0;
+	}
+	self.pers["rank"] = rankid;
+}
+
+function game_level_cap()
+{
+	if ( isdefined( level.maxRank ) )
+	{
+		return level.maxRank + 1;
+	}
+	return 1000;
+}
+
+function game_rank_value( prefix, rankid )
+{
+	if ( rankid < 0 || !isdefined( level.rankTable ) )
+	{
+		return -1;
+	}
+	if ( prefix == "min" )
+	{
+		return rank::getRankInfoMinXP( rankid );
+	}
+	if ( prefix == "amt" )
+	{
+		return rank::getRankInfoXPAmt( rankid );
+	}
+	if ( prefix == "max" )
+	{
+		return rank::getRankInfoMaxXp( rankid );
+	}
+	return -1;
+}
+
+function xp_to_next( levelnum )
+{
+	cap = game_level_cap();
+	if ( levelnum >= cap )
+	{
+		return 0;
+	}
+	amount = game_rank_value( "amt", levelnum - 1 );
+	if ( amount >= 0 )
+	{
+		return amount;
+	}
+	base = level.levelingbaseconfig;
+	step = level.levelingstepconfig;
+	if ( !isdefined( base ) || base < 1 )
+	{
+		base = 250;
+	}
+	if ( !isdefined( step ) || step < 0 )
+	{
+		step = 50;
+	}
+	return base + ( ( levelnum - 1 ) * step );
+}
+
+function xp_for_level( levelnum )
+{
+	minimum = game_rank_value( "min", levelnum - 1 );
+	if ( minimum >= 0 )
+	{
+		return minimum;
+	}
+	total = 0;
+	for ( rankid = 1; rankid < levelnum; rankid++ )
+	{
+		total += xp_to_next( rankid );
+	}
+	return total;
+}
+
+function get_max_xp()
+{
+	cap = game_level_cap();
+	maximum = game_rank_value( "max", cap - 1 );
+	if ( maximum >= 0 )
+	{
+		return maximum;
+	}
+	total = 0;
+	for ( levelnum = 1; levelnum < cap; levelnum++ )
+	{
+		total += xp_to_next( levelnum );
+	}
+	return total;
+}
+
+function get_info()
+{
+	xp = load_saved_xp();
+	if ( xp < 0 )
+	{
+		xp = 0;
+	}
+	maxxp = get_max_xp();
+	if ( xp > maxxp )
+	{
+		xp = maxxp;
+	}
+	cap = game_level_cap();
+	levelnum = 1;
+	while ( levelnum < cap )
+	{
+		minimum = game_rank_value( "min", levelnum );
+		if ( minimum < 0 )
+		{
+			minimum = xp_for_level( levelnum + 1 );
+		}
+		if ( xp < minimum )
+		{
+			break;
+		}
+		levelnum++;
+	}
+	levelxp = xp_for_level( levelnum );
+	needed = xp_to_next( levelnum );
+	maximum = game_rank_value( "max", levelnum - 1 );
+	if ( maximum < 0 )
+	{
+		maximum = levelxp + needed;
+	}
+	into = xp - levelxp;
+	if ( into < 0 )
+	{
+		into = 0;
+	}
+	if ( !isdefined( needed ) || needed < 0 )
+	{
+		needed = 0;
+	}
+	info = SpawnStruct();
+	info.levelnum = levelnum;
+	info.xp = xp;
+	info.levelxp = levelxp;
+	info.into = into;
+	info.needed = needed;
+	info.remaining = maximum - xp;
+	if ( info.remaining < 0 )
+	{
+		info.remaining = 0;
+	}
+	if ( needed > 0 )
+	{
+		info.progress = into / needed;
+	}
+	else
+	{
+		info.progress = 1;
+	}
+	if ( levelnum >= cap )
+	{
+		info.levelxp = 0;
+		info.into = 0;
+		info.needed = 0;
+		info.remaining = 0;
+		info.progress = 1;
+	}
+	info.ismax = levelnum >= cap;
+	return info;
+}
+
+function has_clientnum()
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return false;
+	}
+	// Playerstate clientfields are set on the player entity itself, so no separate
+	// client number is required. Only entity validity matters here.
+	return true;
+}
+
+function sync_native_rank( info )
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	rankid = info.levelnum - 1;
+	if ( rankid < 0 )
+	{
+		rankid = 0;
+	}
+	prestige = 0;
+	if ( isdefined( self.pers["plevel"] ) )
+	{
+		prestige = int( self.pers["plevel"] );
+	}
+	self.pers["rankxp"] = info.xp;
+	self.pers["rank"] = rankid;
+	self.cur_ranknum = rankid;
+	if ( !isdefined( self.levelingnativerank ) || self.levelingnativerank != rankid )
+	{
+		self.levelingnativerank = rankid;
+		self setrank( rankid, prestige );
+	}
+	iprintln( "cp_test native rank synced rankid=" + rankid + " level=" + info.levelnum + " xp=" + info.xp );
+}
+
+function publish_native_xp( value )
+{
+	// cp_test_leveling_xp is created by the native bridge. Preserve its type so
+	// setdvar cannot fail on a type mismatch.
+	raw = getdvarstring( "cp_test_leveling_xp", "" );
+	if ( isdefined( raw ) && raw != "" )
+	{
+		setdvar( "cp_test_leveling_xp", "" + value );
+	}
+	else
+	{
+		setdvar( "cp_test_leveling_xp", value );
+	}
+}
+
+// The UI derives every display value from XP, so it needs the real campaign rank
+// thresholds. Publish them once as:
+//   minXP(rank 0), minXP(rank 1), ..., minXP(last rank), maxXP(last rank)
+// Lua reads index L as the cumulative XP needed for level L (L = rank + 1), and
+// the final number as the total XP cap. cp_test_leveling_curve is registered in
+// mod.cfg because GSC SetDvar cannot create a dvar that does not already exist.
+function ensure_rank_curve()
+{
+	if ( isdefined( level.levelingcurvepublished ) && level.levelingcurvepublished )
+	{
+		return;
+	}
+	if ( !isdefined( level.rankTable ) )
+	{
+		return;
+	}
+	lastRank = 0;
+	while ( lastRank < 200 && isdefined( level.rankTable[lastRank + 1] ) )
+	{
+		lastRank++;
+	}
+	if ( lastRank < 1 )
+	{
+		return;
+	}
+	curve = "" + rank::getRankInfoMinXP( 0 );
+	for ( rankid = 1; rankid <= lastRank; rankid++ )
+	{
+		curve = curve + "," + rank::getRankInfoMinXP( rankid );
+	}
+	curve = curve + "," + rank::getRankInfoMaxXp( lastRank );
+	setdvar( "cp_test_leveling_curve", curve );
+	// Confirm the write landed. The dvar is registered in mod.cfg; if that did not
+	// run, SetDvar is a no-op and the UI keeps its fallback curve.
+	if ( getdvarstring( "cp_test_leveling_curve", "" ) != curve )
+	{
+		iprintln( "cp_test curve dvar unavailable" );
+		return;
+	}
+	level.levelingcurvepublished = 1;
+	iprintln( "cp_test rank curve published levels=" + ( lastRank + 1 ) + " firstAmt=" + ( rank::getRankInfoMinXP( 1 ) - rank::getRankInfoMinXP( 0 ) ) + " maxxp=" + rank::getRankInfoMaxXp( lastRank ) );
+}
+
+function sync_client()
+{
+	if ( !isdefined( self ) || !self has_clientnum() )
+	{
+		return;
+	}
+	info = get_info();
+	rankid = info.levelnum - 1;
+	if ( rankid < 0 )
+	{
+		rankid = 0;
+	}
+	self.pers["rank"] = rankid;
+	self clientfield::set_to_player( "levelingxp", info.xp );
+	sync_native_rank( info );
+	// Mirror the live value into the dvar so the UI can recover it even if the
+	// clientfield update is missed.
+	publish_native_xp( info.xp );
+	iprintln( "cp_test published xp=" + info.xp );
+	// Publish the rank thresholds after XP so a dvar problem cannot block delivery.
+	ensure_rank_curve();
+}
+
+function clear_levelup()
+{
+	if ( !isdefined( self ) )
+	{
+		return;
+	}
+	self.leveling_levelup_serial = 0;
+}
+
+function notify_levelup( newlevel )
+{
+	if ( !isdefined( self ) || !self has_clientnum() )
+	{
+		return;
+	}
+	serial = 0;
+	if ( isdefined( self.leveling_levelup_serial ) )
+	{
+		serial = self.leveling_levelup_serial;
+	}
+	serial++;
+	if ( serial > 255 )
+	{
+		serial = 1;
+	}
+	self.leveling_levelup_serial = serial;
+	iprintln( "cp_test level up level=" + newlevel + " serial=" + serial );
+}
+
+function award_xp( amount, weapon )
+{
+	if ( !isdefined( amount ) || amount <= 0 || !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+
+	if ( isdefined( weapon ) )
+	{
+		itemIndex = getbaseweaponitemindex( weapon );
+		if ( isdefined( itemIndex ) && itemIndex >= 0 )
+		{
+			self clientfield::set_to_player( "levelingweapon", itemIndex + 1 );
+		}
+	}
+
+	oldinfo = get_info();
+	oldxp = get_xp();
+	xp = oldxp + amount;
+	maxxp = get_max_xp();
+	if ( xp > maxxp )
+	{
+		xp = maxxp;
+	}
+	iprintln( "cp_test award xp amount=" + amount + " old=" + oldxp + " new=" + xp );
+	save_saved_xp( xp );
+	newinfo = get_info();
+	iprintln( "cp_test award level old=" + oldinfo.levelnum + " new=" + newinfo.levelnum + " cap=" + game_level_cap() + " needed=" + newinfo.needed + " into=" + newinfo.into );
+	self sync_client();
+	if ( newinfo.levelnum > oldinfo.levelnum )
+	{
+		self notify_levelup( newinfo.levelnum );
+	}
+}
+
+function owned_item_indexes()
+{
+	indexes = [];
+	raw = getdvarstring( "cp_test_purchased_items", "" );
+	if ( !isdefined( raw ) || raw == "" )
+	{
+		return indexes;
+	}
+	tokens = strtok( raw, "," );
+	if ( !isdefined( tokens ) )
+	{
+		return indexes;
+	}
+	for ( i = 0; i < tokens.size; i++ )
+	{
+		token = tokens[i];
+		if ( !isdefined( token ) || token == "" )
+		{
+			continue;
+		}
+		index = int( token );
+		if ( index > 0 )
+		{
+			indexes[indexes.size] = index;
+		}
+	}
+	return indexes;
+}
+
+function is_owned_item( indexes, index )
+{
+	if ( !isdefined( indexes ) || !isdefined( index ) || index <= 0 )
+	{
+		return false;
+	}
+	for ( i = 0; i < indexes.size; i++ )
+	{
+		if ( indexes[i] == index )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+function is_melee_cybercore( type, flag )
+{
+	if ( type == 1 && flag == 64 )
+	{
+		return true;
+	}
+	if ( type == 2 && flag == 2 )
+	{
+		return true;
+	}
+	if ( type == 0 && flag == 16 )
+	{
+		return true;
+	}
+	return false;
+}
+
+function give_purchased_cybercores()
+{
+	waittillframeend;
+	if ( !isdefined( self ) || !isplayer( self ) || !sessionmodeiscampaigngame() )
+	{
+		return;
+	}
+	if ( isdefined( self.levelinggranted ) && self.levelinggranted )
+	{
+		return;
+	}
+	self.levelinggranted = 1;
+	indexes = owned_item_indexes();
+	types = [];
+	types[types.size] = 0;
+	types[types.size] = 1;
+	types[types.size] = 2;
+	flags = [];
+	flags[flags.size] = 1;
+	flags[flags.size] = 2;
+	flags[flags.size] = 4;
+	flags[flags.size] = 8;
+	flags[flags.size] = 16;
+	flags[flags.size] = 32;
+	flags[flags.size] = 64;
+	for ( typeindex = 0; typeindex < types.size; typeindex++ )
+	{
+		type = types[typeindex];
+		for ( flagindex = 0; flagindex < flags.size; flagindex++ )
+		{
+			flag = flags[flagindex];
+			name = getcybercomabilityname( type, flag );
+			if ( !isdefined( name ) || name == "" )
+			{
+				continue;
+			}
+			index = getitemindexfromref( name );
+			if ( !is_owned_item( indexes, index ) )
+			{
+				continue;
+			}
+			proindex = getitemindexfromref( name + "_pro" );
+			upgraded = is_owned_item( indexes, proindex );
+			self setcybercomability( name, upgraded );
+			iprintln( "cp_test cybercore grant " + name + " upgraded=" + upgraded );
+			if ( is_melee_cybercore( type, flag ) )
+			{
+				if ( upgraded )
+				{
+					weapon = getcybercomweapon( type, flag, 1 );
+				}
+				else
+				{
+					weapon = getcybercomweapon( type, flag, 0 );
+				}
+				if ( isdefined( weapon ) && !self hasweapon( weapon ) )
+				{
+					self giveweapon( weapon );
+					iprintln( "cp_test cybercore weapon " + name );
+				}
+			}
+		}
+	}
+}

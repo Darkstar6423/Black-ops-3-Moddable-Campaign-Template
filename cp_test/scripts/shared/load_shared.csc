@@ -1,0 +1,33 @@
+#using scripts\shared\system_shared;
+
+//REGISTER SHARED SYSTEMS - DO NOT REMOVE
+#using scripts\shared\duplicaterender_mgr;
+#using scripts\shared\fx_shared;
+#using scripts\shared\player_shared;
+#using scripts\shared\visionset_mgr_shared;
+#using scripts\shared\water_surface;
+#using scripts\shared\postfx_shared;
+#using scripts\shared\blood;
+#using scripts\shared\drown;
+#using scripts\shared\_explode;
+#using scripts\cp\_cp_mod;
+
+//Weapons
+#using scripts\shared\weapons_shared;
+#using scripts\shared\weapons\_empgrenade;
+
+#insert scripts\shared\shared.gsh;
+
+#namespace load;
+
+REGISTER_SYSTEM( "load", &__init__, undefined )
+
+function __init__()
+{
+	cp_mod::init();
+}
+
+function art_review()
+{
+}
+
