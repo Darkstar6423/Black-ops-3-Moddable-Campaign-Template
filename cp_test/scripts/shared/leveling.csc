@@ -9,8 +9,8 @@ REGISTER_SYSTEM_EX( "leveling", &__init__, &__init__system__, undefined )
 
 function __init__()
 {
-	clientfield::register( "toplayer", "levelingxp", 1, 26, "int", &leveling_value_callback, 0, 1 );
-	clientfield::register( "toplayer", "levelingweapon", 1, 16, "int", &leveling_weapon_callback, 0, 1 );
+	clientfield::register( "toplayer", "levelingxp", 1, 19, "int", &leveling_value_callback, 0, 1 );
+	clientfield::register( "toplayer", "levelingweapon", 1, 14, "int", &leveling_weapon_callback, 0, 1 );
 	callback::on_spawned( &on_player_spawned );
 }
 

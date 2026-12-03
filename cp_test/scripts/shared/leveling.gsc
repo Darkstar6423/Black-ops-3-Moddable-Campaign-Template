@@ -10,8 +10,8 @@ REGISTER_SYSTEM_EX( "leveling", &__init__, &__init__system__, undefined )
 
 function __init__()
 {
-	clientfield::register( "toplayer", "levelingxp", 1, 26, "int" );
-	clientfield::register( "toplayer", "levelingweapon", 1, 16, "int" );
+	clientfield::register( "toplayer", "levelingxp", 1, 19, "int" );
+	clientfield::register( "toplayer", "levelingweapon", 1, 14, "int" );
 	callback::on_start_gametype( &on_start_gametype );
 	callback::on_connect( &on_player_connect );
 	callback::on_disconnect( &on_player_disconnect );
