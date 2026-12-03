@@ -32,11 +32,6 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
 
 Describe any configuration options, environment variables, or config files.
 
-
-## License
-
-This project is licensed under the [LICENSE NAME] - see the [LICENSE](LICENSE) file for details.
-
 ## Acknowledgments
 
 - Scroptss for his T7Overcharged port for the [2026 September patch.](https://github.com/Scroptss/T7Overcharged)
