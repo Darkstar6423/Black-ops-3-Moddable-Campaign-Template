@@ -2,6 +2,10 @@
 
 This project is aimed at being a good starting point for anyone making a black ops 3 mod for campaign. The biggest feature is the repairing of the campaigns progression system. Players can now level up their character, weapons and purchase things with fabrication tokens that they earn from leveling up.
 
+AI Disclaimer: AI was used for the LUA menus code and t7 overcharge modifications.
+
+project can be demoed [here.](https://steamcommunity.com/sharedfiles/filedetails/?id=3849441429)
+
 ## Features
 
 - Weapon Leveling
@@ -38,3 +42,6 @@ This project is licensed under the [LICENSE NAME] - see the [LICENSE](LICENSE) f
 - Scroptss for his T7Overcharged port for the [2026 September patch.](https://github.com/Scroptss/T7Overcharged)
 - JxstNoTex for the original T7Overcharged.
 - The D3V Team (DTZxPorter, SE2Dev, Nukem) for the La3k mod.
+
+
+
