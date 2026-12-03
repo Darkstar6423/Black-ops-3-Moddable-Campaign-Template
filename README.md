@@ -23,10 +23,7 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
 
 1. Create a mod in the black ops 3 mod tools with your desired codename.
 2. drag and drop the contents of the release into the mod directory and choose to replace all.
-
-```bash
-# Add example command here
-```
+3. Make sure core_mod is selected when compiling.
 
 ## Configuration
 
