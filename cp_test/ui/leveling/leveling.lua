@@ -1,6 +1,6 @@
 require("ui.util.T7Overcharged")
 
-local SAVE_PATH = [[change me]]
+local SAVE_PATH = [[.\players\311210\3849441429\cp_test_leveling.txt]]
 
 InitializeT7OverchargedLuaOnly({
 	debug = true,
@@ -76,6 +76,32 @@ Leveling.WEAPON_XP_INCREMENT = WEAPON_XP_INCREMENT
 Leveling.WEAPON_XP_STEP = WEAPON_XP_BASE
 Leveling.WEAPON_LEVEL_CAP = WEAPON_LEVEL_CAP
 Leveling.WEAPON_LEVEL_MAX_XP = WEAPON_LEVEL_MAX_XP
+
+-- Camo progression: kill totals tracked per weapon in save file. Lua owns totals.
+-- Combined tab shows Campaign + Multiplayer categories. Diamond unlocks after all base camos.
+Leveling.CAMO_CATEGORIES = {
+	{
+		id = "campaign",
+		name = "CAMPAIGN",
+		camos = {
+			{ id = "cp_camo_01", name = "Campaign 1",  kills = 5 },
+			{ id = "cp_camo_02", name = "Campaign 2",  kills = 15 },
+			{ id = "cp_camo_03", name = "Campaign 3",  kills = 30 },
+			{ id = "cp_camo_04", name = "Campaign 4",  kills = 50 },
+		}
+	},
+	{
+		id = "multiplayer",
+		name = "MULTIPLAYER",
+		camos = {
+			{ id = "mp_camo_01", name = "Multiplayer 1", kills = 5 },
+			{ id = "mp_camo_02", name = "Multiplayer 2", kills = 15 },
+			{ id = "mp_camo_03", name = "Multiplayer 3", kills = 30 },
+			{ id = "mp_camo_04", name = "Multiplayer 4", kills = 50 },
+		}
+	}
+}
+Leveling.CAMO_DIAMOND = { id = "diamond", name = "Diamond", kills = 0 }
 
 local state = {
 	persistedXp = 0,
@@ -255,6 +281,28 @@ local function parseWeaponXpPayload(payload)
 	return map
 end
 
+local function clampWeaponKills(value)
+	local kills = toInteger(value, 0)
+	if kills < 0 then
+		return 0
+	end
+	return kills
+end
+
+local function parseWeaponKillsPayload(payload)
+	local map = {}
+	if type(payload) ~= "string" or payload == "" then
+		return map
+	end
+	for itemText, killsText in string.gmatch(payload, "(%d+):(%-?%d+)") do
+		local item = normalizeItemIndex(itemText)
+		if item ~= nil then
+			map[item] = clampWeaponKills(killsText)
+		end
+	end
+	return map
+end
+
 local function getLegacyWeaponXpFallback()
 	if Engine ~= nil and type(Engine.DvarString) == "function" then
 		local ok, raw = pcall(Engine.DvarString, nil, "cp_test_leveling_weaponxp")
@@ -292,6 +340,120 @@ function Leveling.loadWeaponXpTable(force)
 	state.weaponXpByItem = map
 	state.weaponXpLoaded = true
 	return state.weaponXpByItem
+end
+
+function Leveling.loadWeaponKillsTable(force)
+	if state.weaponKillsLoaded and not force then
+		return state.weaponKillsByItem
+	end
+	local campaignRank = CampaignRank
+	local map = {}
+	if campaignRank ~= nil and type(campaignRank.LoadWeaponKills) == "function" then
+		local ok, value = pcall(campaignRank.LoadWeaponKills)
+		if ok then
+			map = parseWeaponKillsPayload(value)
+		end
+	end
+	state.weaponKillsByItem = map
+	state.weaponKillsLoaded = true
+	return state.weaponKillsByItem
+end
+
+function Leveling.getWeaponKills(itemIndex)
+	local item = normalizeItemIndex(itemIndex)
+	if item == nil then
+		return 0
+	end
+	local map = Leveling.loadWeaponKillsTable(false)
+	return clampWeaponKills(map[item])
+end
+
+function Leveling.saveWeaponKills(value, itemIndex)
+	local kills = clampWeaponKills(value)
+	local item = normalizeItemIndex(itemIndex)
+	local campaignRank = CampaignRank
+	if item == nil then
+		return false
+	end
+	if campaignRank == nil or type(campaignRank.SaveWeaponKills) ~= "function" then
+		debugLog("save weaponkills skipped: native SaveWeaponKills unavailable")
+		return false
+	end
+	local ok, written = pcall(campaignRank.SaveWeaponKills, kills, item)
+	debugLog("save weaponkills=" .. kills .. " item=" .. tostring(item) .. " written=" .. tostring(written))
+	if ok and written == true then
+		state.weaponKillsByItem[item] = kills
+		state.weaponKillsLoaded = true
+		return true
+	end
+	return false
+end
+
+function Leveling.addWeaponKill(itemIndex)
+	local item = normalizeItemIndex(itemIndex)
+	if item == nil then
+		return 0
+	end
+	local current = Leveling.getWeaponKills(item)
+	local nextValue = clampWeaponKills(current + 1)
+	if nextValue ~= current then
+		Leveling.saveWeaponKills(nextValue, item)
+	end
+	return Leveling.getWeaponKills(item)
+end
+
+function Leveling.getCamoCategories()
+	return Leveling.CAMO_CATEGORIES or {}
+end
+
+function Leveling.getCamoDiamond()
+	return Leveling.CAMO_DIAMOND
+end
+
+function Leveling.getAllBaseCamos()
+	local all = {}
+	for _, cat in ipairs(Leveling.getCamoCategories()) do
+		if type(cat.camos) == "table" then
+			for _, camo in ipairs(cat.camos) do
+				all[#all + 1] = camo
+			end
+		end
+	end
+	return all
+end
+
+function Leveling.isCamoUnlocked(itemIndex, camoId)
+	local kills = Leveling.getWeaponKills(itemIndex)
+	if camoId == "diamond" then
+		for _, camo in ipairs(Leveling.getAllBaseCamos()) do
+			if kills < toInteger(camo.kills, 0) then
+				return false, kills, camo.kills
+			end
+		end
+		local base = Leveling.getAllBaseCamos()
+		local req = base[#base] and toInteger(base[#base].kills, 0) or 0
+		return true, kills, req
+	end
+	for _, cat in ipairs(Leveling.getCamoCategories()) do
+		if type(cat.camos) == "table" then
+			for _, camo in ipairs(cat.camos) do
+				if camo.id == camoId then
+					local req = toInteger(camo.kills, 0)
+					return kills >= req, kills, req
+				end
+			end
+		end
+	end
+	return false, kills, 0
+end
+
+function Leveling.getCamoProgress(itemIndex, camoId)
+	local unlocked, kills, req = Leveling.isCamoUnlocked(itemIndex, camoId)
+	return {
+		unlocked = unlocked,
+		kills = kills,
+		required = req
+	}
 end
 
 function Leveling.loadWeaponXp(itemIndex)
@@ -430,6 +592,33 @@ local function onXpModelUpdated(modelRef)
 	if model ~= nil then
 		local info = Leveling.getInfo(serverXp)
 		pcall(setDisplayValues, model, info)
+		pcall(function()
+			local km = Engine.GetModel(model, "killCounter")
+			local wm = Engine.GetModel(model, "weaponItemIndex")
+			if km ~= nil then
+				local kv = tonumber(Engine.GetModelValue(km))
+				if kv ~= nil then
+					kv = math.floor(kv + 0.5)
+					if state.lastKillCounter == nil then
+						state.lastKillCounter = kv
+					elseif kv > state.lastKillCounter then
+						local delta = kv - state.lastKillCounter
+						state.lastKillCounter = kv
+						local weaponItem = nil
+						if wm ~= nil then
+							local wv = tonumber(Engine.GetModelValue(wm))
+							if wv ~= nil then wv = math.floor(wv + 0.5); if wv >= 0 then weaponItem = wv end end
+						end
+						if weaponItem ~= nil then
+							for _ = 1, delta do Leveling.addWeaponKill(weaponItem) end
+							debugLog("kill poll +" .. tostring(delta) .. " weapon=" .. tostring(weaponItem) .. " kills=" .. tostring(Leveling.getWeaponKills(weaponItem)))
+						else
+							local wi = state.lastWeaponItem; if wi ~= nil then for _ = 1, delta do Leveling.addWeaponKill(wi) end debugLog("kill poll +" .. tostring(delta) .. " weapon=" .. tostring(wi) .. " kills=" .. tostring(Leveling.getWeaponKills(wi)) .. " src=last") else debugLog("kill poll +" .. tostring(delta) .. " weapon=nil") end
+						end
+					end
+				end
+			end
+		end)
 	end
 	if type(Leveling.reportXp) == "function" then
 		pcall(Leveling.reportXp, serverXp)
@@ -632,14 +821,53 @@ function Leveling.attachPersistence(element)
 	local subscribed = pcall(element.subscribeToModel, element, xpModel, onXpModelUpdated)
 
 	local weaponModel = Engine.GetModel(model, "weaponItemIndex")
-	if weaponModel ~= nil then
-		local function onWeaponModelUpdated()
-			refreshWeaponOverrides()
-		end
-		pcall(element.subscribeToModel, element, weaponModel, onWeaponModelUpdated)
-	end
 
-	debugLog("attach subscribed=" .. tostring(subscribed))
+	local killOk = false
+	pcall(function()
+		local killModel = Engine.GetModel(model, "killCounter")
+		if killModel == nil and type(Engine.CreateModel) == "function" then
+			local okC, created = pcall(Engine.CreateModel, model, "killCounter")
+			if okC then killModel = created end
+		end
+		if killModel ~= nil then
+			local currentKill = tonumber(Engine.GetModelValue(killModel))
+			if currentKill == nil and type(Engine.SetModelValue) == "function" then
+				pcall(Engine.SetModelValue, killModel, 0)
+				currentKill = 0
+			end
+			state.lastKillCounter = currentKill and math.floor(currentKill + 0.5) or 0
+			local function onKillCounterUpdated()
+				local ok2, err2 = pcall(function()
+					local value = tonumber(Engine.GetModelValue(killModel))
+					if value == nil then return end
+					value = math.floor(value + 0.5)
+					if state.lastKillCounter == nil then state.lastKillCounter = value return end
+					if value <= state.lastKillCounter then state.lastKillCounter = value return end
+					local delta = value - state.lastKillCounter
+					state.lastKillCounter = value
+					local weaponItem = nil
+					local wm = weaponModel or Engine.GetModel(model, "weaponItemIndex")
+					if wm ~= nil then
+						local wv = tonumber(Engine.GetModelValue(wm))
+						if wv ~= nil then wv = math.floor(wv + 0.5); if wv >= 0 then weaponItem = wv end end
+					end
+					if weaponItem ~= nil then
+						for _ = 1, delta do Leveling.addWeaponKill(weaponItem) end
+						debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(weaponItem) .. " kills=" .. tostring(Leveling.getWeaponKills(weaponItem)))
+					else
+						local wi = state.lastWeaponItem; if wi ~= nil then for _ = 1, delta do Leveling.addWeaponKill(wi) end debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(wi) .. " kills=" .. tostring(Leveling.getWeaponKills(wi)) .. " src=last") else debugLog("kill +" .. tostring(delta) .. " weapon=nil") end
+					end
+				end)
+				if not ok2 then debugLog("kill cb err=" .. tostring(err2)) end
+			end
+			local subOk = pcall(element.subscribeToModel, element, killModel, onKillCounterUpdated)
+			debugLog("kill sub value=" .. tostring(state.lastKillCounter) .. " subOk=" .. tostring(subOk))
+			killOk = subOk and true or false
+		else
+			debugLog("kill model missing")
+		end
+	end)
+	debugLog("attach subscribed=" .. tostring(subscribed) .. " killSub=" .. tostring(killOk))
 	state.attached = subscribed
 	return subscribed
 end

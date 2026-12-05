@@ -8,6 +8,7 @@ rawfile,ui/uieditor/menus/spinner.lua
 rawfile,ui/util/t7overcharged.lua
 rawfile,ui/util/t7overchargedutil.lua
 rawfile,zm_mod.cfg
+stringtable,ui/leveling/camo_requirements_cp.csv
 scriptparsetree,scripts/cp/_cp_mod.csc
 scriptparsetree,scripts/shared/leveling.csc
 scriptparsetree,scripts/shared/leveling.gsc

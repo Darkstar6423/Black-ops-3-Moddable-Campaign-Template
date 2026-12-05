@@ -20,6 +20,8 @@ rawfile,ui/util/T7Overcharged.lua
 rawfile,ui/util/T7OverchargedUtil.lua
 rawfile,ui/uieditor/menus/spinner.lua
 
+stringtable,ui/leveling/camo_requirements_cp.csv
+
 
 scriptparsetree,scripts/shared/rank_shared.gsc
 

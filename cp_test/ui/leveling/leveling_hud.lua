@@ -667,8 +667,26 @@ local function setPauseMenuModelValue(model, value)
 	pcall(Engine.SetModelValue, model, value)
 end
 
-local function getPauseMenuRankIcon(index)
-	local ok, icon = pcall(Engine.GetRankIcon, index, 0, Enum.eModes.MODE_CAMPAIGN)
+local function getPauseMenuRankIcon(level)
+	local levelNum = math.floor(tonumber(level) or 1)
+	if levelNum < 1 then
+		levelNum = 1
+	end
+	local rank = levelNum - 1
+	-- Stock XPProgressionBar uses rankIconTable lookup; ProgressBar_Rank applies GetRankIconLarge.
+	local iconTable = CoD and CoD.rankIconTable
+	local rankIdCol = (CoD and CoD.XPBar and CoD.XPBar.RankIdCol) or 0
+	if type(iconTable) == "string" and iconTable ~= "" then
+		local ok, icon = pcall(Engine.TableLookup, nil, iconTable, rankIdCol, rank, 1)
+		if ok and type(icon) == "string" and icon ~= "" and string.find(icon, "prestige", 1, true) == nil then
+			return icon
+		end
+	end
+	local ok, icon = pcall(Engine.GetRankIcon, rank, 0, Enum.eModes.MODE_CAMPAIGN)
+	if ok and type(icon) == "string" and icon ~= "" and string.find(icon, "prestige", 1, true) == nil then
+		return icon
+	end
+	ok, icon = pcall(Engine.GetRankIcon, rank, 1, Enum.eModes.MODE_CAMPAIGN)
 	if ok and type(icon) == "string" and icon ~= "" then
 		return icon
 	end
@@ -689,15 +707,27 @@ local function applyPauseMenuModels(controller)
 	local level = info.level
 	local remaining = info.remaining
 	local progress = info.progress
-	local isMax = info.isMax or level >= levelCap() or info.needed <= 0
-	local nextLevel = isMax and levelCap() or (level + 1)
-	setPauseMenuModelValue(Engine.CreateModel(bar, "currentRank"), level)
-	setPauseMenuModelValue(Engine.CreateModel(bar, "currentRankIcon"), getPauseMenuRankIcon(level))
-	setPauseMenuModelValue(Engine.CreateModel(bar, "nextRank"), nextLevel)
-	setPauseMenuModelValue(Engine.CreateModel(bar, "nextRankIcon"), getPauseMenuRankIcon(nextLevel))
-	setPauseMenuModelValue(Engine.CreateModel(bar, "currentXP"), xp)
-	setPauseMenuModelValue(Engine.CreateModel(bar, "xpToNextRank"), remaining)
-	setPauseMenuModelValue(Engine.CreateModel(bar, "progress"), progress)
+	local cap = levelCap()
+	local isMax = info.isMax or level >= cap or info.needed <= 0
+	local nextLevel = isMax and cap or (level + 1)
+	local curIcon = getPauseMenuRankIcon(level)
+	local nextIcon = getPauseMenuRankIcon(nextLevel)
+	if CampaignRank ~= nil and type(CampaignRank.Debug) == "function" then
+		pcall(CampaignRank.Debug, "pause xp=" .. tostring(xp) .. " level=" .. tostring(level) .. " next=" .. tostring(nextLevel) .. " cap=" .. tostring(cap) .. " curIcon=" .. tostring(curIcon) .. " nextIcon=" .. tostring(nextIcon))
+	end
+	local function setBar(name, value)
+		local okM, m = pcall(Engine.CreateModel, bar, name)
+		if okM and m ~= nil then
+			pcall(Engine.SetModelValue, m, value)
+		end
+	end
+	setBar("currentRank", level)
+	setBar("currentRankIcon", curIcon)
+	setBar("nextRank", nextLevel)
+	setBar("nextRankIcon", nextIcon)
+	setBar("currentXP", xp)
+	setBar("xpToNextRank", remaining)
+	setBar("progress", progress)
 	return info
 end
 

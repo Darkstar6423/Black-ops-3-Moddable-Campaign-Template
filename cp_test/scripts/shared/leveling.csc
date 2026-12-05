@@ -9,8 +9,9 @@ REGISTER_SYSTEM_EX( "leveling", &__init__, &__init__system__, undefined )
 
 function __init__()
 {
-	clientfield::register( "toplayer", "levelingxp", 1, 19, "int", &leveling_value_callback, 0, 1 );
-	clientfield::register( "toplayer", "levelingweapon", 1, 14, "int", &leveling_weapon_callback, 0, 1 );
+	clientfield::register( "toplayer", "levelingxp", 1, 20, "int", &leveling_value_callback, 0, 1 );
+	clientfield::register( "toplayer", "levelingweapon", 1, 12, "int", &leveling_weapon_callback, 0, 1 );
+	clientfield::register( "toplayer", "levelingkill", 1, 1, "counter", &leveling_kill_callback, 0, 0 );
 	callback::on_spawned( &on_player_spawned );
 }
 
@@ -41,6 +42,7 @@ function init_model()
 		return;
 	}
 	set_value( "xp", 0 );
+	set_value( "killCounter", 0 );
 }
 
 function set_value( name, value )
@@ -68,6 +70,22 @@ function leveling_weapon_callback( localClientNum, oldVal, newVal, bNewEnt, bIni
 	{
 		set_value( "weaponItemIndex", newVal - 1 );
 	}
+}
+
+function leveling_kill_callback( localClientNum, oldVal, newVal, bNewEnt, bInitialSnap, fieldName, bWasTimeJump )
+{
+	init_model();
+	count = 0;
+	model = GetUIModel( level.levelingmodel, "killCounter" );
+	if ( isdefined( model ) )
+	{
+		count = GetUIModelValue( model );
+		if ( !isdefined( count ) )
+		{
+			count = 0;
+		}
+	}
+	set_value( "killCounter", count + 1 );
 }
 
 function cp_test_show_leveling_hud()

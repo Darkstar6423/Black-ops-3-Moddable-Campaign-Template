@@ -47,7 +47,7 @@ aitype,96,0
 character,150,0
 xmodelalias,48,0
 rawfile,5000,10
-stringtable,200,0
+stringtable,200,1
 structuredtable,96,0
 leaderboarddef,256,0
 ddl,64,0

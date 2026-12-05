@@ -10,8 +10,9 @@ REGISTER_SYSTEM_EX( "leveling", &__init__, &__init__system__, undefined )
 
 function __init__()
 {
-	clientfield::register( "toplayer", "levelingxp", 1, 19, "int" );
-	clientfield::register( "toplayer", "levelingweapon", 1, 14, "int" );
+	clientfield::register( "toplayer", "levelingxp", 1, 20, "int" );
+	clientfield::register( "toplayer", "levelingweapon", 1, 12, "int" );
+	clientfield::register( "toplayer", "levelingkill", 1, 1, "counter" );
 	callback::on_start_gametype( &on_start_gametype );
 	callback::on_connect( &on_player_connect );
 	callback::on_disconnect( &on_player_disconnect );
@@ -133,7 +134,8 @@ function on_actor_killed( params )
 			weapon = attacker getcurrentweapon();
 		}
 
-		attacker award_xp( amount, weapon );
+		attacker award_kill( weapon );
+	attacker award_xp( amount, weapon );
 }
 
 
@@ -533,6 +535,26 @@ function notify_levelup( newlevel )
 	}
 	self.leveling_levelup_serial = serial;
 	iprintln( "cp_test level up level=" + newlevel + " serial=" + serial );
+}
+
+function award_kill( weapon )
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+
+	itemIndex = -1;
+	if ( isdefined( weapon ) )
+	{
+		itemIndex = getbaseweaponitemindex( weapon );
+		if ( isdefined( itemIndex ) && itemIndex >= 0 )
+		{
+			self clientfield::set_to_player( "levelingweapon", itemIndex + 1 );
+		}
+	}
+	self clientfield::increment_to_player( "levelingkill" );
+	iprintln( "cp_test kill weapon=" + itemIndex );
 }
 
 function award_xp( amount, weapon )

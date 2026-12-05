@@ -19,11 +19,13 @@ namespace
 	constexpr const char* CODPOINTS_DVAR = "cp_test_leveling_codpoints";
 	constexpr const char* KITS_DVAR = "cp_test_leveling_kits";
 	constexpr const char* WEAPON_XP_DVAR = "cp_test_leveling_weaponxp";
+	constexpr const char* WEAPON_KILLS_DVAR = "cp_test_leveling_weaponkills";
 	constexpr const char* KIT_RESTORE_DVAR = "cp_test_leveling_kits_restore";
 	constexpr const char* LOADED_DVAR = "cp_test_leveling_loaded";
 	constexpr const char* PURCHASED_ITEMS_DVAR = "cp_test_purchased_items";
 	constexpr size_t MAX_PURCHASED_ITEMS = 256;
 	constexpr size_t MAX_WEAPON_XP_ENTRIES = 512;
+	constexpr size_t MAX_WEAPON_KILL_ENTRIES = 512;
 
 	std::mutex save_mutex;
 	char configured_save_path[MAX_PATH] = {};
@@ -39,6 +41,9 @@ namespace
 		long long weapon_item[MAX_WEAPON_XP_ENTRIES] = {};
 		long long weapon_xp[MAX_WEAPON_XP_ENTRIES] = {};
 		size_t weapon_count = 0;
+		long long weapon_kill_item[MAX_WEAPON_KILL_ENTRIES] = {};
+		long long weapon_kill_count[MAX_WEAPON_KILL_ENTRIES] = {};
+		size_t weapon_kill_entry_count = 0;
 		long long purchased[MAX_PURCHASED_ITEMS] = {};
 		size_t purchased_count = 0;
 	};
@@ -433,6 +438,81 @@ namespace
 		saved.weaponxp = get_weapon_xp(saved, -1);
 	}
 
+	void set_weapon_kills(saved_rank& saved, long long item, long long kills)
+	{
+		if (item < 0 || kills < 0)
+		{
+			return;
+		}
+		for (size_t index = 0; index < saved.weapon_kill_entry_count; ++index)
+		{
+			if (saved.weapon_kill_item[index] == item)
+			{
+				saved.weapon_kill_count[index] = kills;
+				return;
+			}
+		}
+		if (saved.weapon_kill_entry_count < MAX_WEAPON_KILL_ENTRIES)
+		{
+			saved.weapon_kill_item[saved.weapon_kill_entry_count] = item;
+			saved.weapon_kill_count[saved.weapon_kill_entry_count] = kills;
+			++saved.weapon_kill_entry_count;
+		}
+	}
+
+	long long get_weapon_kills(const saved_rank& saved, long long item)
+	{
+		if (item < 0)
+		{
+			return 0;
+		}
+		for (size_t index = 0; index < saved.weapon_kill_entry_count; ++index)
+		{
+			if (saved.weapon_kill_item[index] == item)
+			{
+				return saved.weapon_kill_count[index];
+			}
+		}
+		return 0;
+	}
+
+	void parse_weapon_kills(const char* data, size_t size, saved_rank& saved)
+	{
+		const char* begin = nullptr;
+		const char* end = nullptr;
+		if (!parse_value_text(data, size, "weaponkills", &begin, &end))
+		{
+			return;
+		}
+		while (begin < end)
+		{
+			const char* comma = begin;
+			while (comma < end && *comma != ',')
+			{
+				++comma;
+			}
+			const char* colon = begin;
+			while (colon < comma && *colon != ':')
+			{
+				++colon;
+			}
+			if (colon < comma)
+			{
+				const long long item = parse_decimal(begin, colon);
+				const long long kills = parse_decimal(colon + 1, comma);
+				if (item >= 0 && kills >= 0)
+				{
+					set_weapon_kills(saved, item, kills);
+				}
+			}
+			if (comma == end)
+			{
+				break;
+			}
+			begin = comma + 1;
+		}
+	}
+
 	void parse_purchased(const char* data, size_t size, saved_rank& saved)
 	{
 		const char* begin = nullptr;
@@ -535,6 +615,7 @@ namespace
 		saved.codpoints = parse_value(data, length, "codpoints");
 		saved.kits = parse_value(data, length, "kits");
 		parse_weapon_xp(data, length, saved);
+		parse_weapon_kills(data, length, saved);
 		parse_purchased(data, length, saved);
 
 		if (saved.xp < 0) saved.xp = 0;
@@ -565,6 +646,49 @@ namespace
 
 			char value[64] = {};
 			const int written = _snprintf_s(value, sizeof(value), _TRUNCATE, "%lld:%lld", saved.weapon_item[index], saved.weapon_xp[index]);
+			if (written <= 0)
+			{
+				continue;
+			}
+
+			const size_t value_length = strlen(value);
+			const size_t separator = output_length == 0 ? 0 : 1;
+			if (output_length + separator + value_length + 1 >= size)
+			{
+				break;
+			}
+
+			if (separator != 0)
+			{
+				output[output_length++] = ',';
+			}
+			memcpy(output + output_length, value, value_length);
+			output_length += value_length;
+			output[output_length] = '\0';
+		}
+
+		return true;
+	}
+
+	bool serialize_weapon_kills(const saved_rank& saved, char* output, size_t size)
+	{
+		if (size == 0)
+		{
+			return false;
+		}
+
+		output[0] = '\0';
+		size_t output_length = 0;
+
+		for (size_t index = 0; index < saved.weapon_kill_entry_count; ++index)
+		{
+			if (saved.weapon_kill_item[index] < 0 || saved.weapon_kill_count[index] < 0)
+			{
+				continue;
+			}
+
+			char value[64] = {};
+			const int written = _snprintf_s(value, sizeof(value), _TRUNCATE, "%lld:%lld", saved.weapon_kill_item[index], saved.weapon_kill_count[index]);
 			if (written <= 0)
 			{
 				continue;
@@ -631,12 +755,14 @@ namespace
 	{
 		thread_local char purchased_data[2048];
 		thread_local char weaponxp_data[8192];
+		thread_local char weaponkills_data[8192];
 		serialize_purchased(saved, purchased_data, sizeof(purchased_data));
 		serialize_weapon_xp(saved, weaponxp_data, sizeof(weaponxp_data));
+		serialize_weapon_kills(saved, weaponkills_data, sizeof(weaponkills_data));
 
-		const int length = _snprintf_s(output, size, _TRUNCATE,
-			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\npurchased=%s\r\n",
-			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, purchased_data);
+				const int length = _snprintf_s(output, size, _TRUNCATE,
+			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\npurchased=%s\r\n",
+			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, weaponkills_data, purchased_data);
 		return length > 0;
 	}
 
@@ -659,6 +785,10 @@ namespace
 		char weaponxp[8192] = {};
 		serialize_weapon_xp(saved, weaponxp, sizeof(weaponxp));
 		game::Dvar_SetFromStringByName(WEAPON_XP_DVAR, weaponxp, true);
+
+		char weaponkills[8192] = {};
+		serialize_weapon_kills(saved, weaponkills, sizeof(weaponkills));
+		game::Dvar_SetFromStringByName(WEAPON_KILLS_DVAR, weaponkills, true);
 
 		char purchased[2048] = {};
 		serialize_purchased(saved, purchased, sizeof(purchased));
@@ -861,6 +991,53 @@ namespace campaign_rank
 		return 1;
 	}
 
+
+	int load_weapon_kills(lua::lua_State* s)
+	{
+		ensure_save_file();
+		const auto saved = read_saved_rank();
+		publish_dvars(saved);
+
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc >= 1 && lua::lua_isnumber(s, 1))
+		{
+			const auto item = static_cast<long long>(lua::lua_tonumber(s, 1));
+			lua::lua_pushnumber(s, static_cast<lua::HksNumber>(get_weapon_kills(saved, item)));
+			return 1;
+		}
+
+		char weaponkills[8192] = {};
+		serialize_weapon_kills(saved, weaponkills, sizeof(weaponkills));
+		lua::lua_pushlstring(s, weaponkills, strlen(weaponkills));
+		return 1;
+	}
+
+	int save_weapon_kills(lua::lua_State* s)
+	{
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc < 2 || !lua::lua_isnumber(s, 1) || !lua::lua_isnumber(s, 2))
+		{
+			return lua::luaL_error(s, "CampaignRank.SaveWeaponKills requires kills and item index");
+		}
+
+		auto saved = read_saved_rank();
+		const auto kills = static_cast<long long>(lua::lua_tonumber(s, 1));
+		const auto item = static_cast<long long>(lua::lua_tonumber(s, 2));
+		if (item < 0 || kills < 0)
+		{
+			lua::lua_pushboolean(s, 0);
+			return 1;
+		}
+		set_weapon_kills(saved, item, kills);
+		saved.valid = true;
+		const bool written = write_saved_rank(saved);
+		if (written)
+		{
+			publish_dvars(saved);
+		}
+		lua::lua_pushboolean(s, written ? 1 : 0);
+		return 1;
+	}
 	int is_purchased_item(lua::lua_State* s)
 	{
 		if (hks::hksi_lua_gettop(s) < 1 || !lua::lua_isnumber(s, 1))
@@ -1014,6 +1191,8 @@ namespace campaign_rank
 				{"LoadKits", load_kits},
 				{"LoadWeaponXP", load_weapon_xp},
 				{"SaveWeaponXP", save_weapon_xp},
+				{"LoadWeaponKills", load_weapon_kills},
+				{"SaveWeaponKills", save_weapon_kills},
 				{"IsPurchasedItem", is_purchased_item},
 				{"SavePurchasedItem", save_purchased_item},
 				{"SetKitRestore", set_kit_restore},
