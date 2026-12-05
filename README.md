@@ -12,7 +12,7 @@ project can be demoed [here.](https://steamcommunity.com/sharedfiles/filedetails
 - Player Leveling
 - cyber core unlocks
 - fabrication tokens and purchases with it. (1 token is granted per level)
-
+- Camo Progression for weapons, camos can be added to the UI from the CSV <YourMod>/ui/leveling/camo_requirements_cp.csv
 ## Getting Started
 
 ### Prerequisites
