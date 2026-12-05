@@ -25,10 +25,6 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
 2. drag and drop the contents of the release into the mod directory and choose to replace all.
 3. Make sure core_mod is selected when compiling.
 
-## Configuration
-
-Describe any configuration options, environment variables, or config files.
-
 ## Acknowledgments
 
 - Scroptss for his T7Overcharged port for the [2026 September patch.](https://github.com/Scroptss/T7Overcharged)
