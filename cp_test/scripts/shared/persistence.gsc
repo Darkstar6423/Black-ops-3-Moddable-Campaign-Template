@@ -4,18 +4,24 @@
 #using scripts\shared\rank_shared;
 #insert scripts\shared\shared.gsh;
 
-#namespace leveling;
+#namespace persistence;
 
-REGISTER_SYSTEM_EX( "leveling", &__init__, &__init__system__, undefined )
+REGISTER_SYSTEM_EX( "persistence", &__init__, &__init__system__, undefined )
 
 function __init__()
 {
-	clientfield::register( "toplayer", "levelingxp", 1, 20, "int" );
+	// XP uses per-player dvars + 1-bit counter signal (same pattern as kills/challenges).
+	// cp_test_xp_p1..p4 = xp amount (delta for awards, total for sync)
+	// cp_test_xp_w1..p4 = weapon item index for delta awards, -1 = no weapon, -100 = absolute-total sync
+	clientfield::register( "toplayer", "levelingxp", 1, 1, "counter" );
 	clientfield::register( "toplayer", "levelingweapon", 1, 12, "int" );
+	// Per-player dvars carry IDs/amounts; 1-bit counters are just increment signals.
+	// cp_test_challenge_p1..p4 = packed challenge payload (seq/id/amount)
+	// cp_test_kill_p1..p4 = kill amount
+	clientfield::register( "toplayer", "ChallengeInc", 1, 1, "counter" );
 	clientfield::register( "toplayer", "levelingkill", 1, 1, "counter" );
 	callback::on_start_gametype( &on_start_gametype );
 	callback::on_connect( &on_player_connect );
-	callback::on_disconnect( &on_player_disconnect );
 	callback::on_spawned( &on_player_spawned );
 	callback::on_actor_killed(&on_actor_killed);
 	callback::on_vehicle_killed(&on_actor_killed);
@@ -32,15 +38,13 @@ function __init__system__()
 
 function on_start_gametype()
 {
-	level.levelingxpsynced = 0;
 	level.levelingbaseconfig = 250;
 	level.levelingstepconfig = 50;
-	level.levelingkillconfig = 50;
 	level.levelingaikillconfig = 50;
 	thread ensure_rank_curve();
 	if ( isdefined( level.rankTable ) && isdefined( level.maxRank ) )
 	{
-		iprintln( "cp_test rank table cap=" + ( level.maxRank + 1 ) + " maxxp=" + rank::getRankInfoMaxXp( level.maxRank ) );
+		//iprintln( "cp_test rank table cap=" + ( level.maxRank + 1 ) + " maxxp=" + rank::getRankInfoMaxXp( level.maxRank ) );
 	}
 }
 
@@ -50,9 +54,7 @@ function on_player_connect()
 	{
 		return;
 	}
-	self.levelingdeathwatcher = 0;
 	self.levelinggranted = 0;
-	self.leveling_levelup_serial = 0;
 	self.pers["rankxp"] = 0;
 	self.pers["rank"] = 0;
 	ensure_rank_curve();
@@ -109,7 +111,7 @@ function on_actor_killed( params )
 
 
 		amount = amount * (self.maxhealth / 100);
-
+		
 
 		if ( !isdefined( amount ) || amount < 50 )
 		{
@@ -121,33 +123,15 @@ function on_actor_killed( params )
 		}
 
 		weapon = undefined;
-		if ( isdefined( params.weapon ) )
+		if ( isplayer( attacker ) && isdefined( params.weapon ) && params.weapon == attacker GetCurrentWeapon() )
 		{
 			weapon = params.weapon;
 		}
-		else if ( isdefined( params.einflictor ) && isdefined( params.einflictor.weapon ) )
-		{
-			weapon = params.einflictor.weapon;
-		}
-		else if ( isdefined( attacker ) && isplayer( attacker ) )
-		{
-			weapon = attacker getcurrentweapon();
-		}
-
-		attacker award_kill( weapon );
+	attacker thread award_challenge( 1 );
+	attacker award_kill( weapon );
 	attacker award_xp( amount, weapon );
 }
 
-
-function on_player_disconnect()
-{
-	if ( !isdefined( self ) || !isplayer( self ) )
-	{
-		return;
-	}
-	self.levelingkillwatcher = 0;
-	self clear_levelup();
-}
 
 function on_player_spawned()
 {
@@ -155,7 +139,6 @@ function on_player_spawned()
 	{
 		return;
 	}
-	self clear_levelup();
 	self sync_client();
 	self thread give_purchased_cybercores();
 }
@@ -193,20 +176,6 @@ function get_xp()
 		xp = 0;
 	}
 	return xp;
-}
-
-function get_rank()
-{
-	rank = 0;
-	if ( isdefined( self ) && isdefined( self.pers["rank"] ) )
-	{
-		rank = self.pers["rank"];
-	}
-	if ( rank < 0 )
-	{
-		rank = 0;
-	}
-	return rank;
 }
 
 function load_saved_xp()
@@ -424,7 +393,7 @@ function sync_native_rank( info )
 		self.levelingnativerank = rankid;
 		self setrank( rankid, prestige );
 	}
-	iprintln( "cp_test native rank synced rankid=" + rankid + " level=" + info.levelnum + " xp=" + info.xp );
+	//iprintln( "[cp_test native rank synced rankid=" + rankid + "] [level=" + info.levelnum + "] [xp=" + info.xp + "]" );
 }
 
 function publish_native_xp( value )
@@ -482,7 +451,7 @@ function ensure_rank_curve()
 		return;
 	}
 	level.levelingcurvepublished = 1;
-	iprintln( "cp_test rank curve published levels=" + ( lastRank + 1 ) + " firstAmt=" + ( rank::getRankInfoMinXP( 1 ) - rank::getRankInfoMinXP( 0 ) ) + " maxxp=" + rank::getRankInfoMaxXp( lastRank ) );
+	//iprintln( "cp_test rank curve published levels=" + ( lastRank + 1 ) + " firstAmt=" + ( rank::getRankInfoMinXP( 1 ) - rank::getRankInfoMinXP( 0 ) ) + " maxxp=" + rank::getRankInfoMaxXp( lastRank ) );
 }
 
 function sync_client()
@@ -498,43 +467,42 @@ function sync_client()
 		rankid = 0;
 	}
 	self.pers["rank"] = rankid;
-	self clientfield::set_to_player( "levelingxp", info.xp );
+	self notify_xp_total( info.xp );
 	sync_native_rank( info );
 	// Mirror the live value into the dvar so the UI can recover it even if the
 	// clientfield update is missed.
 	publish_native_xp( info.xp );
-	iprintln( "cp_test published xp=" + info.xp );
+	//iprintln( "cp_test published xp=" + info.xp );
 	// Publish the rank thresholds after XP so a dvar problem cannot block delivery.
 	ensure_rank_curve();
 }
 
-function clear_levelup()
+function notify_xp_total( xpValue )
 {
-	if ( !isdefined( self ) )
+	if ( !isdefined( self ) || !isplayer( self ) )
 	{
 		return;
 	}
-	self.leveling_levelup_serial = 0;
-}
+	slot = self getentitynumber() + 1;
+	if ( slot < 1 )
+	{
+		slot = 1;
+	}
+	if ( slot > 4 )
+	{
+		slot = 4;
+	}
 
-function notify_levelup( newlevel )
-{
-	if ( !isdefined( self ) || !self has_clientnum() )
+	val = int( xpValue );
+	if ( !isdefined( val ) || val < 0 )
 	{
-		return;
+		val = 0;
 	}
-	serial = 0;
-	if ( isdefined( self.leveling_levelup_serial ) )
-	{
-		serial = self.leveling_levelup_serial;
-	}
-	serial++;
-	if ( serial > 255 )
-	{
-		serial = 1;
-	}
-	self.leveling_levelup_serial = serial;
-	iprintln( "cp_test level up level=" + newlevel + " serial=" + serial );
+
+	// Absolute-total sync marker (used on spawn/load/resync). Client treats w == -100 as "set total".
+	setdvar( "cp_test_xp_p" + slot, val );
+	setdvar( "cp_test_xp_w" + slot, -100 );
+	self clientfield::increment_to_player( "levelingxp" );
 }
 
 function award_kill( weapon )
@@ -553,8 +521,216 @@ function award_kill( weapon )
 			self clientfield::set_to_player( "levelingweapon", itemIndex + 1 );
 		}
 	}
-	self clientfield::increment_to_player( "levelingkill" );
-	iprintln( "cp_test kill weapon=" + itemIndex );
+
+	self queue_kill_increment();
+	//iprintln( "cp_test kill weapon=" + itemIndex );
+}
+
+function queue_kill_increment()
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	if ( !isdefined( self.levelingKillQueue ) )
+	{
+		self.levelingKillQueue = 0;
+	}
+	self.levelingKillQueue++;
+
+	if ( isdefined( self.levelingKillFlush ) && self.levelingKillFlush )
+	{
+		return;
+	}
+	self.levelingKillFlush = 1;
+	self thread flush_kill_increment();
+}
+
+function flush_kill_increment()
+{
+	self endon( "disconnect" );
+
+	waittillframeend;
+
+	while ( isdefined( self ) && isdefined( self.levelingKillQueue ) && self.levelingKillQueue > 0 )
+	{
+		amount = self.levelingKillQueue;
+		if ( amount > 15 )
+		{
+			amount = 15;
+		}
+		self.levelingKillQueue -= amount;
+
+		slot = self getentitynumber() + 1;
+		if ( slot < 1 )
+		{
+			slot = 1;
+		}
+		if ( slot > 4 )
+		{
+			slot = 4;
+		}
+		// Per-player dvar carries the batched amount (client reads this on increment).
+		setdvar( "cp_test_kill_p" + slot, amount );
+		self clientfield::increment_to_player( "levelingkill" );
+
+		if ( isdefined( self.levelingKillQueue ) && self.levelingKillQueue > 0 )
+		{
+			waittillframeend;
+		}
+	}
+
+	self.levelingKillFlush = 0;
+}
+
+// Increment a challenge/medal by numeric ID.
+// ID/amount are packed into per-player dvar cp_test_challenge_p1..p4.
+// ChallengeInc is a 1-bit counter signal; same-frame awards are batched by ID.
+// Progress is persisted in cp_test_leveling.txt by Lua/native on the client.
+function award_challenge( challengeId )
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	id = int( challengeId );
+	if ( !isdefined( id ) || id <= 0 )
+	{
+		return;
+	}
+
+	self queue_challenge_increment( id );
+}
+
+function queue_challenge_increment( challengeId )
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	id = int( challengeId );
+	if ( !isdefined( id ) || id <= 0 )
+	{
+		return;
+	}
+
+	if ( !isdefined( self.levelingChallengeQueue ) )
+	{
+		self.levelingChallengeQueue = [];
+	}
+
+	// Merge same-ID increments (same-frame batching) but keep different IDs as separate entries.
+	merged = 0;
+	foreach ( entry in self.levelingChallengeQueue )
+	{
+		if ( isdefined( entry ) && isdefined( entry.id ) && entry.id == id )
+		{
+			if ( !isdefined( entry.count ) )
+			{
+				entry.count = 0;
+			}
+			entry.count++;
+			merged = 1;
+			break;
+		}
+	}
+	if ( !merged )
+	{
+		entry = spawnstruct();
+		entry.id = id;
+		entry.count = 1;
+		self.levelingChallengeQueue[self.levelingChallengeQueue.size] = entry;
+	}
+
+	if ( isdefined( self.levelingChallengeFlush ) && self.levelingChallengeFlush )
+	{
+		return;
+	}
+	self.levelingChallengeFlush = 1;
+	self thread flush_challenge_increment();
+}
+
+function flush_challenge_increment()
+{
+	self endon( "disconnect" );
+
+	waittillframeend;
+
+	while ( isdefined( self ) && isdefined( self.levelingChallengeQueue ) && self.levelingChallengeQueue.size > 0 )
+	{
+		entry = self.levelingChallengeQueue[0];
+		if ( !isdefined( entry ) || !isdefined( entry.id ) || !isdefined( entry.count ) || entry.count <= 0 )
+		{
+			newQueue = [];
+			for ( i = 1; i < self.levelingChallengeQueue.size; i++ )
+			{
+				newQueue[newQueue.size] = self.levelingChallengeQueue[i];
+			}
+			self.levelingChallengeQueue = newQueue;
+			continue;
+		}
+
+		slot = self getentitynumber() + 1;
+		if ( slot < 1 )
+		{
+			slot = 1;
+		}
+		if ( slot > 4 )
+		{
+			slot = 4;
+		}
+
+		id = int( entry.id );
+		amount = entry.count;
+		if ( amount > 15 )
+		{
+			amount = 15;
+		}
+
+		seq = 0;
+		if ( isdefined( self.levelingChallengeSeq ) )
+		{
+			seq = self.levelingChallengeSeq;
+		}
+		seq++;
+		if ( seq > 999 )
+		{
+			seq = 1;
+		}
+		self.levelingChallengeSeq = seq;
+
+		// Pack into one per-player dvar (p1..p4): seq*100000 + id*100 + amount
+		// Keeps the requested 4-dvar scheme and gives CSC a sequence to dedupe.
+		packed = (seq * 100000) + (id * 100) + amount;
+		setdvar( "cp_test_challenge_p" + slot, packed );
+
+		// Give the dvar a moment to replicate before the 1-bit counter signal.
+		wait 0.1;
+		if ( !isdefined( self ) )
+		{
+			return;
+		}
+		self clientfield::increment_to_player( "ChallengeInc" );
+
+		entry.count -= amount;
+		if ( entry.count <= 0 )
+		{
+			newQueue = [];
+			for ( i = 1; i < self.levelingChallengeQueue.size; i++ )
+			{
+				newQueue[newQueue.size] = self.levelingChallengeQueue[i];
+			}
+			self.levelingChallengeQueue = newQueue;
+		}
+
+		if ( isdefined( self.levelingChallengeQueue ) && self.levelingChallengeQueue.size > 0 )
+		{
+			// Extra spacing so the client processes this payload before we overwrite it.
+			wait 0.2;
+		}
+	}
+
+	self.levelingChallengeFlush = 0;
 }
 
 function award_xp( amount, weapon )
@@ -564,32 +740,127 @@ function award_xp( amount, weapon )
 		return;
 	}
 
+	weaponItem = -1;
 	if ( isdefined( weapon ) )
 	{
 		itemIndex = getbaseweaponitemindex( weapon );
 		if ( isdefined( itemIndex ) && itemIndex >= 0 )
 		{
+			weaponItem = itemIndex;
 			self clientfield::set_to_player( "levelingweapon", itemIndex + 1 );
 		}
 	}
 
-	oldinfo = get_info();
-	oldxp = get_xp();
-	xp = oldxp + amount;
-	maxxp = get_max_xp();
-	if ( xp > maxxp )
+	amountInt = int( amount );
+	if ( !isdefined( amountInt ) || amountInt <= 0 )
 	{
-		xp = maxxp;
+		return;
 	}
-	iprintln( "cp_test award xp amount=" + amount + " old=" + oldxp + " new=" + xp );
+
+	oldxp = get_xp();
+	maxxp = get_max_xp();
+	delta = amountInt;
+	if ( ( oldxp + delta ) > maxxp )
+	{
+		delta = maxxp - oldxp;
+	}
+	if ( !isdefined( delta ) || delta <= 0 )
+	{
+		return;
+	}
+
+	// Save authoritative total on server, but signal client as a delta (dvar+1-bit counter).
+	// This avoids same-frame XP awards being collapsed by "absolute total" updates.
+	self queue_xp_increment( delta, weaponItem );
+
+	xp = oldxp + delta;
 	save_saved_xp( xp );
 	newinfo = get_info();
-	iprintln( "cp_test award level old=" + oldinfo.levelnum + " new=" + newinfo.levelnum + " cap=" + game_level_cap() + " needed=" + newinfo.needed + " into=" + newinfo.into );
-	self sync_client();
-	if ( newinfo.levelnum > oldinfo.levelnum )
+	sync_native_rank( newinfo );
+	publish_native_xp( newinfo.xp );
+	ensure_rank_curve();
+}
+
+function queue_xp_increment( amount, weaponItemIndex )
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
 	{
-		self notify_levelup( newinfo.levelnum );
+		return;
 	}
+	delta = int( amount );
+	if ( !isdefined( delta ) || delta <= 0 )
+	{
+		return;
+	}
+
+	if ( !isdefined( self.levelingXpQueue ) )
+	{
+		self.levelingXpQueue = 0;
+	}
+	if ( !isdefined( self.levelingXpQueueWeapon ) )
+	{
+		self.levelingXpQueueWeapon = -1;
+	}
+
+	self.levelingXpQueue += delta;
+	if ( isdefined( weaponItemIndex ) && weaponItemIndex >= 0 )
+	{
+		self.levelingXpQueueWeapon = int( weaponItemIndex );
+	}
+
+	if ( isdefined( self.levelingXpFlush ) && self.levelingXpFlush )
+	{
+		return;
+	}
+	self.levelingXpFlush = 1;
+	self thread flush_xp_increment();
+}
+
+function flush_xp_increment()
+{
+	self endon( "disconnect" );
+
+	waittillframeend;
+
+	while ( isdefined( self ) && isdefined( self.levelingXpQueue ) && self.levelingXpQueue > 0 )
+	{
+		amount = self.levelingXpQueue;
+		weaponItem = -1;
+		if ( isdefined( self.levelingXpQueueWeapon ) )
+		{
+			weaponItem = self.levelingXpQueueWeapon;
+		}
+
+		// Keep per-signal amount bounded; split large awards across frames.
+		if ( amount > 1048575 )
+		{
+			amount = 1048575;
+		}
+		self.levelingXpQueue -= amount;
+		self.levelingXpQueueWeapon = -1;
+
+		slot = self getentitynumber() + 1;
+		if ( slot < 1 )
+		{
+			slot = 1;
+		}
+		if ( slot > 4 )
+		{
+			slot = 4;
+		}
+		setdvar( "cp_test_xp_p" + slot, amount );
+		setdvar( "cp_test_xp_w" + slot, weaponItem );
+		self clientfield::increment_to_player( "levelingxp" );
+
+		if ( isdefined( self.levelingXpQueue ) && self.levelingXpQueue > 0 )
+		{
+			waittillframeend;
+		}
+	}
+
+	self.levelingXpFlush = 0;
+	self.levelingXpQueue = 0;
+	self.levelingXpQueueWeapon = -1;
 }
 
 function owned_item_indexes()
@@ -698,7 +969,7 @@ function give_purchased_cybercores()
 			proindex = getitemindexfromref( name + "_pro" );
 			upgraded = is_owned_item( indexes, proindex );
 			self setcybercomability( name, upgraded );
-			iprintln( "cp_test cybercore grant " + name + " upgraded=" + upgraded );
+			//iprintln( "cp_test cybercore grant " + name + " upgraded=" + upgraded );
 			if ( is_melee_cybercore( type, flag ) )
 			{
 				if ( upgraded )
@@ -712,7 +983,7 @@ function give_purchased_cybercores()
 				if ( isdefined( weapon ) && !self hasweapon( weapon ) )
 				{
 					self giveweapon( weapon );
-					iprintln( "cp_test cybercore weapon " + name );
+					//iprintln( "cp_test cybercore weapon " + name );
 				}
 			}
 		}

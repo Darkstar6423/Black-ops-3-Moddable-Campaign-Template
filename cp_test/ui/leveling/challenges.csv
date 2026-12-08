@@ -1,0 +1,3 @@
+id,count,material,name,description,xp,tokens
+1,1000,uie_kill,First Blood,Get 1000 kills,8000,3
+2,1,uie_explosion,Shock&Awe,Kill 6 enemies with one use of the Concussive Wave martial core,3000,1

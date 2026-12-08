@@ -1,5 +1,5 @@
 #using scripts\shared\system_shared;
-#using scripts\shared\leveling;
+#using scripts\shared\persistence;
 #insert scripts\shared\shared.gsh;
 
 #namespace cp_mod;
@@ -17,5 +17,5 @@ function __init__system__()
 
 function init()
 {
-	leveling_ui::load_hud();
+	persistence_ui::load_hud();
 }

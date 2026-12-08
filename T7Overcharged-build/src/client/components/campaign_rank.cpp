@@ -20,12 +20,14 @@ namespace
 	constexpr const char* KITS_DVAR = "cp_test_leveling_kits";
 	constexpr const char* WEAPON_XP_DVAR = "cp_test_leveling_weaponxp";
 	constexpr const char* WEAPON_KILLS_DVAR = "cp_test_leveling_weaponkills";
+	constexpr const char* CHALLENGES_DVAR = "cp_test_leveling_challenges";
 	constexpr const char* KIT_RESTORE_DVAR = "cp_test_leveling_kits_restore";
 	constexpr const char* LOADED_DVAR = "cp_test_leveling_loaded";
 	constexpr const char* PURCHASED_ITEMS_DVAR = "cp_test_purchased_items";
 	constexpr size_t MAX_PURCHASED_ITEMS = 256;
 	constexpr size_t MAX_WEAPON_XP_ENTRIES = 512;
 	constexpr size_t MAX_WEAPON_KILL_ENTRIES = 512;
+	constexpr size_t MAX_CHALLENGE_ENTRIES = 128;
 
 	std::mutex save_mutex;
 	char configured_save_path[MAX_PATH] = {};
@@ -44,6 +46,9 @@ namespace
 		long long weapon_kill_item[MAX_WEAPON_KILL_ENTRIES] = {};
 		long long weapon_kill_count[MAX_WEAPON_KILL_ENTRIES] = {};
 		size_t weapon_kill_entry_count = 0;
+		long long challenge_id[MAX_CHALLENGE_ENTRIES] = {};
+		long long challenge_count[MAX_CHALLENGE_ENTRIES] = {};
+		size_t challenge_count_entries = 0;
 		long long purchased[MAX_PURCHASED_ITEMS] = {};
 		size_t purchased_count = 0;
 	};
@@ -513,6 +518,81 @@ namespace
 		}
 	}
 
+	void set_challenge_count(saved_rank& saved, long long id, long long count)
+	{
+		if (id < 0 || count < 0)
+		{
+			return;
+		}
+		for (size_t index = 0; index < saved.challenge_count_entries; ++index)
+		{
+			if (saved.challenge_id[index] == id)
+			{
+				saved.challenge_count[index] = count;
+				return;
+			}
+		}
+		if (saved.challenge_count_entries < MAX_CHALLENGE_ENTRIES)
+		{
+			saved.challenge_id[saved.challenge_count_entries] = id;
+			saved.challenge_count[saved.challenge_count_entries] = count;
+			++saved.challenge_count_entries;
+		}
+	}
+
+	long long get_challenge_count(const saved_rank& saved, long long id)
+	{
+		if (id < 0)
+		{
+			return 0;
+		}
+		for (size_t index = 0; index < saved.challenge_count_entries; ++index)
+		{
+			if (saved.challenge_id[index] == id)
+			{
+				return saved.challenge_count[index];
+			}
+		}
+		return 0;
+	}
+
+	void parse_challenges(const char* data, size_t size, saved_rank& saved)
+	{
+		const char* begin = nullptr;
+		const char* end = nullptr;
+		if (!parse_value_text(data, size, "challenges", &begin, &end))
+		{
+			return;
+		}
+		while (begin < end)
+		{
+			const char* comma = begin;
+			while (comma < end && *comma != ',')
+			{
+				++comma;
+			}
+			const char* colon = begin;
+			while (colon < comma && *colon != ':')
+			{
+				++colon;
+			}
+			if (colon < comma)
+			{
+				const long long id = parse_decimal(begin, colon);
+				const long long count = parse_decimal(colon + 1, comma);
+				if (id >= 0 && count >= 0)
+				{
+					set_challenge_count(saved, id, count);
+				}
+			}
+			if (comma == end)
+			{
+				break;
+			}
+			begin = comma + 1;
+		}
+	}
+
 	void parse_purchased(const char* data, size_t size, saved_rank& saved)
 	{
 		const char* begin = nullptr;
@@ -616,6 +696,7 @@ namespace
 		saved.kits = parse_value(data, length, "kits");
 		parse_weapon_xp(data, length, saved);
 		parse_weapon_kills(data, length, saved);
+		parse_challenges(data, length, saved);
 		parse_purchased(data, length, saved);
 
 		if (saved.xp < 0) saved.xp = 0;
@@ -713,6 +794,49 @@ namespace
 		return true;
 	}
 
+	bool serialize_challenges(const saved_rank& saved, char* output, size_t size)
+	{
+		if (size == 0)
+		{
+			return false;
+		}
+
+		output[0] = '\0';
+		size_t output_length = 0;
+
+		for (size_t index = 0; index < saved.challenge_count_entries; ++index)
+		{
+			if (saved.challenge_id[index] < 0 || saved.challenge_count[index] < 0)
+			{
+				continue;
+			}
+
+			char value[64] = {};
+			const int written = _snprintf_s(value, sizeof(value), _TRUNCATE, "%lld:%lld", saved.challenge_id[index], saved.challenge_count[index]);
+			if (written <= 0)
+			{
+				continue;
+			}
+
+			const size_t value_length = strlen(value);
+			const size_t separator = output_length == 0 ? 0 : 1;
+			if (output_length + separator + value_length + 1 >= size)
+			{
+				break;
+			}
+
+			if (separator != 0)
+			{
+				output[output_length++] = ',';
+			}
+			memcpy(output + output_length, value, value_length);
+			output_length += value_length;
+			output[output_length] = '\0';
+		}
+
+		return true;
+	}
+
 	bool serialize_purchased(const saved_rank& saved, char* output, size_t size)
 	{
 		if (size == 0)
@@ -756,13 +880,15 @@ namespace
 		thread_local char purchased_data[2048];
 		thread_local char weaponxp_data[8192];
 		thread_local char weaponkills_data[8192];
+		thread_local char challenges_data[4096];
 		serialize_purchased(saved, purchased_data, sizeof(purchased_data));
 		serialize_weapon_xp(saved, weaponxp_data, sizeof(weaponxp_data));
 		serialize_weapon_kills(saved, weaponkills_data, sizeof(weaponkills_data));
+		serialize_challenges(saved, challenges_data, sizeof(challenges_data));
 
 				const int length = _snprintf_s(output, size, _TRUNCATE,
-			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\npurchased=%s\r\n",
-			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, weaponkills_data, purchased_data);
+			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\nchallenges=%s\r\npurchased=%s\r\n",
+			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, weaponkills_data, challenges_data, purchased_data);
 		return length > 0;
 	}
 
@@ -789,6 +915,10 @@ namespace
 		char weaponkills[8192] = {};
 		serialize_weapon_kills(saved, weaponkills, sizeof(weaponkills));
 		game::Dvar_SetFromStringByName(WEAPON_KILLS_DVAR, weaponkills, true);
+
+		char challenges[4096] = {};
+		serialize_challenges(saved, challenges, sizeof(challenges));
+		game::Dvar_SetFromStringByName(CHALLENGES_DVAR, challenges, true);
 
 		char purchased[2048] = {};
 		serialize_purchased(saved, purchased, sizeof(purchased));
@@ -1038,6 +1168,91 @@ namespace campaign_rank
 		lua::lua_pushboolean(s, written ? 1 : 0);
 		return 1;
 	}
+
+	int load_challenge(lua::lua_State* s)
+	{
+		ensure_save_file();
+		const auto saved = read_saved_rank();
+		publish_dvars(saved);
+
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc >= 1 && lua::lua_isnumber(s, 1))
+		{
+			const auto id = static_cast<long long>(lua::lua_tonumber(s, 1));
+			lua::lua_pushnumber(s, static_cast<lua::HksNumber>(get_challenge_count(saved, id)));
+			return 1;
+		}
+
+		char challenges[4096] = {};
+		serialize_challenges(saved, challenges, sizeof(challenges));
+		lua::lua_pushlstring(s, challenges, strlen(challenges));
+		return 1;
+	}
+
+	int save_challenge(lua::lua_State* s)
+	{
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc < 2 || !lua::lua_isnumber(s, 1) || !lua::lua_isnumber(s, 2))
+		{
+			return lua::luaL_error(s, "CampaignRank.SaveChallenge requires challenge id and count");
+		}
+
+		auto saved = read_saved_rank();
+		const auto id = static_cast<long long>(lua::lua_tonumber(s, 1));
+		auto count = static_cast<long long>(lua::lua_tonumber(s, 2));
+		if (id < 0 || count < 0)
+		{
+			lua::lua_pushboolean(s, 0);
+			return 1;
+		}
+		if (count > 0x7fffffffLL) count = 0x7fffffffLL;
+		set_challenge_count(saved, id, count);
+		saved.valid = true;
+		const bool written = write_saved_rank(saved);
+		if (written)
+		{
+			publish_dvars(saved);
+		}
+		lua::lua_pushboolean(s, written ? 1 : 0);
+		return 1;
+	}
+
+	int increment_challenge(lua::lua_State* s)
+	{
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc < 1 || !lua::lua_isnumber(s, 1))
+		{
+			return lua::luaL_error(s, "CampaignRank.IncrementChallenge requires a challenge id");
+		}
+
+		auto saved = read_saved_rank();
+		const auto id = static_cast<long long>(lua::lua_tonumber(s, 1));
+		if (id < 0)
+		{
+			lua::lua_pushnumber(s, static_cast<lua::HksNumber>(0));
+			return 1;
+		}
+
+		long long amount = 1;
+		if (argc >= 2 && lua::lua_isnumber(s, 2))
+		{
+			amount = static_cast<long long>(lua::lua_tonumber(s, 2));
+			if (amount < 0) amount = 0;
+		}
+
+		long long count = get_challenge_count(saved, id) + amount;
+		if (count < 0) count = 0;
+		if (count > 0x7fffffffLL) count = 0x7fffffffLL;
+		set_challenge_count(saved, id, count);
+		saved.valid = true;
+		const bool written = write_saved_rank(saved);
+		if (written)
+		{
+			publish_dvars(saved);
+		}
+		lua::lua_pushnumber(s, static_cast<lua::HksNumber>(written ? count : get_challenge_count(saved, id)));
+		return 1;
+	}
 	int is_purchased_item(lua::lua_State* s)
 	{
 		if (hks::hksi_lua_gettop(s) < 1 || !lua::lua_isnumber(s, 1))
@@ -1193,6 +1408,9 @@ namespace campaign_rank
 				{"SaveWeaponXP", save_weapon_xp},
 				{"LoadWeaponKills", load_weapon_kills},
 				{"SaveWeaponKills", save_weapon_kills},
+				{"LoadChallenge", load_challenge},
+				{"SaveChallenge", save_challenge},
+				{"IncrementChallenge", increment_challenge},
 				{"IsPurchasedItem", is_purchased_item},
 				{"SavePurchasedItem", save_purchased_item},
 				{"SetKitRestore", set_kit_restore},

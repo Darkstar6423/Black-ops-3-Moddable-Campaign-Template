@@ -9,10 +9,11 @@ rawfile,ui/util/t7overcharged.lua
 rawfile,ui/util/t7overchargedutil.lua
 rawfile,zm_mod.cfg
 stringtable,ui/leveling/camo_requirements_cp.csv
+stringtable,ui/leveling/challenges.csv
 scriptparsetree,scripts/cp/_cp_mod.csc
-scriptparsetree,scripts/shared/leveling.csc
-scriptparsetree,scripts/shared/leveling.gsc
 scriptparsetree,scripts/shared/load_shared.csc
 scriptparsetree,scripts/shared/load_shared.gsc
+scriptparsetree,scripts/shared/persistence.csc
+scriptparsetree,scripts/shared/persistence.gsc
 scriptparsetree,scripts/shared/rank_shared.gsc
 keyvaluepairs,core_mod

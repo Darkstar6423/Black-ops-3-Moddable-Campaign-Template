@@ -1,6 +1,6 @@
 require("ui.util.T7Overcharged")
 
-local DEFAULT_SAVE_PATH = [[.\players\mods\cp_test\cp_test_leveling.txt]]
+local DEFAULT_SAVE_PATH = [[.\players\311210\3849441429\cp_test_leveling.txt]]
 local ENABLE_PURCHASE_PATCHES = true
 local ENABLE_FRONTEND_ONLY_PATCHES = false
 
@@ -23,7 +23,7 @@ if CampaignRank == nil and type(InitializeT7OverchargedLuaOnly) == "function" th
 		debug = true,
 		modname = "cp_test",
 		filespath = [[.\mods\cp_test\]],
-		workshopid = "45131545",
+		workshopid = "3849441429",
 		showExternalConsole = false
 	})
 end
@@ -2073,6 +2073,10 @@ function CustomMenus.setControllerKitModels(controller)
 	end
 	applyFormatOverride()
 	applySpendOverrides()
+	pcall(ensureChallengeMedalsDatasource)
+	pcall(installChallengeAccoladesDatasource)
+	pcall(installAccoladesMenuHook)
+CP_InstallAccoladesMenuHook = installAccoladesMenuHook
 	consumePendingKits()
 	local kits = CustomMenus.getSavedKits()
 	local unlockModel = getControllerKitModel(controller, "unlockTokensCount")
@@ -2153,6 +2157,1259 @@ if ENABLE_PURCHASE_PATCHES then
 	applyWeaponLevelOverrides()
 	applySharedOverrides()
 end
+
+local challengeCsvPath = "ui/leveling/challenges.csv"
+local challengeDefs = nil
+
+local function loadChallengeDefs()
+	if challengeDefs ~= nil then
+		return challengeDefs
+	end
+	local defs = {}
+	local ok, count = pcall(function()
+		return Engine.GetTableRowCount(challengeCsvPath)
+	end)
+	if (not ok) or type(count) ~= "number" or count <= 0 then
+		debugLog("challenge csv unavailable: " .. tostring(challengeCsvPath))
+		challengeDefs = defs
+		return defs
+	end
+	for row = 0, count - 1 do
+		local rowOk, idValue, countValue, material, name, description, xpValue, tokenValue = pcall(function()
+			return Engine.TableGetColumnValueForRow(challengeCsvPath, row, 0),
+				Engine.TableGetColumnValueForRow(challengeCsvPath, row, 1),
+				Engine.TableGetColumnValueForRow(challengeCsvPath, row, 2),
+				Engine.TableGetColumnValueForRow(challengeCsvPath, row, 3),
+				Engine.TableGetColumnValueForRow(challengeCsvPath, row, 4),
+				Engine.TableGetColumnValueForRow(challengeCsvPath, row, 5),
+				Engine.TableGetColumnValueForRow(challengeCsvPath, row, 6)
+		end)
+		if rowOk then
+			local id = tonumber(idValue)
+			local target = tonumber(countValue)
+			if id ~= nil and target ~= nil then
+				id = math.floor(id + 0.5)
+				target = math.floor(target + 0.5)
+				local isHeader = (tostring(idValue) == "id") or (tostring(countValue) == "count")
+				if (not isHeader) and id >= 0 and target > 0 then
+					local def = {}
+					def.id = id
+					def.count = target
+					def.material = "blacktransparent"
+					def.name = "Challenge " .. tostring(id)
+					def.description = ""
+					def.xp = 0
+					def.tokens = 0
+					if type(material) == "string" and material ~= "" then def.material = material end
+					if type(name) == "string" and name ~= "" then def.name = name end
+					if type(description) == "string" and description ~= "" then def.description = description end
+					def.xp = math.max(0, math.floor((tonumber(xpValue) or 0) + 0.5))
+					def.tokens = math.max(0, math.floor((tonumber(tokenValue) or 0) + 0.5))
+					defs[id] = def
+				end
+			end
+		end
+	end
+	debugLog("challenge csv loaded rows=" .. tostring(count))
+	challengeDefs = defs
+	return defs
+end
+
+local function getChallengeDefById(challengeId)
+	local id = tonumber(challengeId)
+	if id == nil then return nil end
+	id = math.floor(id + 0.5)
+	local defs = loadChallengeDefs()
+	return defs[id]
+end
+
+local function getChallengeCountById(challengeId)
+	local leveling = getLevelingModule()
+	if leveling == nil or type(leveling.getChallengeCount) ~= "function" then
+		return 0
+	end
+	local ok, value = pcall(leveling.getChallengeCount, challengeId)
+	if ok and type(value) == "number" then
+		return value
+	end
+	return 0
+end
+
+CP_ChallengeNotifyQueue = CP_ChallengeNotifyQueue or {}
+
+function CP_PushChallengeNotification(challengeId, name, icon)
+	local entry = {
+		id = tonumber(challengeId) or 0,
+		name = tostring(name or "Challenge Complete"),
+		icon = tostring(icon or "uie_t7_hud_notficationhighlight")
+	}
+	table.insert(CP_ChallengeNotifyQueue, entry)
+end
+
+function CP_PopChallengeNotification()
+	if type(CP_ChallengeNotifyQueue) ~= "table" then
+		return nil
+	end
+	if #CP_ChallengeNotifyQueue < 1 then
+		return nil
+	end
+	return table.remove(CP_ChallengeNotifyQueue, 1)
+end
+
+function CP_GrantChallengeReward(challengeId, previousCount, newCount)
+	local id = tonumber(challengeId)
+	if id == nil then return false end
+	id = math.floor(id + 0.5)
+	local prev = math.floor(tonumber(previousCount) or 0)
+	local now = math.floor(tonumber(newCount) or 0)
+	local def = getChallengeDefById(id)
+	if type(def) ~= "table" then
+		return false
+	end
+	local target = tonumber(def.count) or 0
+	if target <= 0 or prev >= target or now < target then
+		return false
+	end
+	debugLog("challenge completed id=" .. tostring(id) .. " " .. tostring(now) .. "/" .. tostring(target))
+	pcall(CP_PushChallengeNotification, id, def.name, def.material)
+
+	local leveling = getLevelingModule()
+	if leveling == nil then
+		debugLog("challenge reward skipped: leveling unavailable")
+		return false
+	end
+
+	local xpReward = tonumber(def.xp) or 0
+	if xpReward > 0 then
+		local currentXp = 0
+		if type(leveling.loadXp) == "function" then
+			local loaded = leveling.loadXp()
+			if type(loaded) == "number" then currentXp = loaded end
+		end
+		local nextXp = currentXp + xpReward
+		if type(leveling.saveXp) == "function" then
+			pcall(leveling.saveXp, nextXp)
+			if type(leveling.applyXp) == "function" then
+				pcall(leveling.applyXp, nextXp)
+			end
+			debugLog("challenge reward xp id=" .. tostring(id) .. " +" .. tostring(xpReward) .. " total=" .. tostring(nextXp))
+		end
+	end
+
+	local tokenReward = tonumber(def.tokens) or 0
+	if tokenReward > 0 then
+		pcall(CustomMenus.addKits, tokenReward, "challenge:" .. tostring(id))
+		debugLog("challenge reward tokens id=" .. tostring(id) .. " +" .. tostring(tokenReward))
+	end
+	return true
+end
+
+local CP_CHALLENGE_MEDAL_BASE = 900000
+
+local function cpChallengeIdFromMedalIndex(index)
+	local n = tonumber(index)
+	if n == nil then return nil end
+	n = math.floor(n + 0.5)
+	if n < CP_CHALLENGE_MEDAL_BASE then return nil end
+	return n - CP_CHALLENGE_MEDAL_BASE
+end
+
+local function cpGetChallengeDefByMedalIndex(index)
+	local id = cpChallengeIdFromMedalIndex(index)
+	if id == nil then return nil end
+	return getChallengeDefById(id)
+end
+
+local function cpInstallChallengeMedalNameOverrides()
+	local oldName = GetAARMedalName
+	if type(oldName) == "function" then
+		GetAARMedalName = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then return def.name end
+			return oldName(index, ...)
+		end
+	end
+
+	local oldDesc = GetAARMedalDesc
+	if type(oldDesc) == "function" then
+		GetAARMedalDesc = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then
+				local target = tonumber(def.count) or 0
+				local xp = tonumber(def.xp) or 0
+				local tokens = tonumber(def.tokens) or 0
+				local suffix = "Reward: " .. tostring(xp) .. " XP / " .. tostring(tokens) .. " Unlock Token(s)"
+				local desc = tostring(def.description or "")
+				if desc ~= "" then
+					return desc .. "  [" .. suffix .. "]"
+				end
+				return suffix
+			end
+			return oldDesc(index, ...)
+		end
+	end
+
+	local oldImgS = GetAARMedalImageSmall
+	if type(oldImgS) == "function" then
+		GetAARMedalImageSmall = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then return def.material end
+			return oldImgS(index, ...)
+		end
+	end
+
+	local oldImgL = GetAARMedalImageLarge
+	if type(oldImgL) == "function" then
+		GetAARMedalImageLarge = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then return def.material end
+			return oldImgL(index, ...)
+		end
+	end
+
+	local oldBackS = GetAARMedalImageBackingSmall
+	if type(oldBackS) == "function" then
+		GetAARMedalImageBackingSmall = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then return "blacktransparent" end
+			return oldBackS(index, ...)
+		end
+	end
+
+	local oldBackL = GetAARMedalImageBackingLarge
+	if type(oldBackL) == "function" then
+		GetAARMedalImageBackingLarge = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then return "blacktransparent" end
+			return oldBackL(index, ...)
+		end
+	end
+
+	local oldHit = GetAARMedalHitCount
+	if type(oldHit) == "function" then
+		GetAARMedalHitCount = function(index, ...)
+			local def = cpGetChallengeDefByMedalIndex(index)
+			if def ~= nil then
+				local count = getChallengeCountById(def.id)
+				local target = tonumber(def.count) or 0
+				return tostring(count) .. " / " .. tostring(target)
+			end
+			return oldHit(index, ...)
+		end
+	end
+end
+
+pcall(cpInstallChallengeMedalNameOverrides)
+
+local function installChallengeMedalsDatasource()
+	if type(DataSources) ~= "table" then return false end
+	local ds = DataSources.AARMedalsList
+	if type(ds) ~= "table" then return false end
+	if ds.__cp_challenge_override == true then return true end
+
+	ds.prepare = function(controller, list, filter)
+		local defs = loadChallengeDefs()
+		local ids = {}
+		for id, _ in pairs(defs) do
+			ids[#ids + 1] = id
+		end
+		table.sort(ids)
+		list.cpChallengeIds = ids
+		list.count = #ids
+
+		local okRoot, root = pcall(Engine.GetModelForController, controller)
+		if (not okRoot) or root == nil then return end
+		local listModel = Engine.GetModel(root, "aarMedalsList")
+		if listModel == nil then
+			local okCreate, created = pcall(Engine.CreateModel, root, "aarMedalsList")
+			if okCreate then listModel = created end
+		end
+		if listModel == nil then return end
+
+		for i = 1, #ids do
+			local id = ids[i]
+			local def = defs[id]
+			local model = Engine.GetModel(listModel, tostring(i))
+			if model == nil then
+				local okCreate, created = pcall(Engine.CreateModel, listModel, tostring(i))
+				if okCreate then model = created end
+			end
+			if model ~= nil and type(def) == "table" then
+				local count = getChallengeCountById(id)
+				local target = tonumber(def.count) or 0
+				local reward = ""
+				local xp = tonumber(def.xp) or 0
+				local tokens = tonumber(def.tokens) or 0
+				if xp > 0 then reward = "+" .. tostring(xp) .. " XP" end
+				if tokens > 0 then
+					if reward ~= "" then reward = reward .. "  " end
+					reward = reward .. "+" .. tostring(tokens) .. " Token"
+					if tokens > 1 then reward = reward .. "s" end
+				end
+				if target > 0 and count >= target then
+					if reward ~= "" then reward = reward .. "  " end
+					reward = reward .. "(Completed)"
+				end
+				local medalIndexModel = Engine.CreateModel(model, "medalIndex")
+				if medalIndexModel ~= nil then
+					Engine.SetModelValue(medalIndexModel, CP_CHALLENGE_MEDAL_BASE + id)
+				end
+				local timesModel = Engine.CreateModel(model, "medalTimesObtained")
+				if timesModel ~= nil then
+					Engine.SetModelValue(timesModel, count)
+				end
+				local xpModel = Engine.CreateModel(model, "medalXP")
+				if xpModel ~= nil then
+					Engine.SetModelValue(xpModel, reward)
+				end
+			end
+		end
+	end
+
+	ds.getCount = function(list)
+		if type(list) ~= "table" or type(list.count) ~= "number" then return 0 end
+		return list.count
+	end
+
+	ds.getItem = function(controller, list, index)
+		local ok, model = pcall(function()
+			local root = Engine.GetModelForController(controller)
+			if root == nil then return nil end
+			return Engine.GetModel(root, "aarMedalsList." .. tostring(index))
+		end)
+		if ok then return model end
+		return nil
+	end
+
+	ds.__cp_challenge_override = true
+	debugLog("challenge medals datasource override installed")
+	return true
+end
+
+pcall(installChallengeMedalsDatasource)
+local cpAccoladeItemsById = {}
+
+local function installChallengeAccoladesDatasource()
+	if type(DataSources) ~= "table" then return false end
+	if DataSources.__cp_challenge_accolades_override == true then return true end
+
+	local function buildList()
+		local defs = loadChallengeDefs()
+		local ids = {}
+		for id, _ in pairs(defs) do
+			ids[#ids + 1] = id
+		end
+		table.sort(ids)
+		local items = {}
+		for i = 1, #ids do
+			local id = ids[i]
+			local def = defs[id]
+			local count = getChallengeCountById(id)
+			local target = tonumber(def.count) or 0
+			local xp = tonumber(def.xp) or 0
+			local tokens = tonumber(def.tokens) or 0
+			local reward = ""
+			if xp > 0 then reward = "+" .. tostring(xp) .. " XP" end
+			if tokens > 0 then
+				if reward ~= "" then reward = reward .. "  " end
+				reward = reward .. "+" .. tostring(tokens) .. " Unlock Token"
+				if tokens > 1 then reward = reward .. "s" end
+			end
+			local completed = (target > 0 and count >= target)
+			if completed then
+				if reward ~= "" then reward = reward .. "  " end
+				reward = reward .. "(Completed)"
+			end
+			local progress = tostring(count) .. " / " .. tostring(target)
+			local percent = 0
+			if target > 0 then
+				percent = math.floor((count / target) * 100 + 0.5)
+				if percent < 0 then percent = 0 end
+				if percent > 100 then percent = 100 end
+			end
+			local progressPercent = tostring(percent) .. "%"
+			local details = tostring(def.description or "")
+			if reward ~= "" then
+				if details ~= "" then
+					details = details .. "  [" .. reward .. "]"
+				else
+					details = reward
+				end
+			end
+			local item = {}
+			item.models = {}
+			item.models.challengeName = def.name
+			item.models.challengeDetails = details
+			item.models.challengeDescription = details
+			item.models.challengeImage = def.material
+			item.models.image = def.material
+			item.models.icon = def.material
+			item.models.centerText = progress
+			item.models.challengeProgressQuantity = progressPercent
+			item.models.progressPercent = progressPercent
+			-- Use percent for highestValue too because stock widgets bind/display it.
+			item.models.highestValue = progressPercent
+			item.models.currentValue = tostring(count)
+			item.models.progressText = progress
+			item.models.targetValue = tostring(target)
+			item.models.rewardName = reward
+			item.models.rewardImage = "blacktransparent"
+			item.models.challengeWidget = "Accuracy"
+			item.models.completed = completed
+			item.models.isCompleted = completed
+			item.models.isLocked = false
+			item.models.statName = "challenge_" .. tostring(id)
+			item.models.statType = "challenges"
+			item.models.cpChallengeId = id
+			item.models.challengeImage = def.material
+			item.models.challengeWidget = "Accuracy"
+			item.properties = {}
+			item.properties.cpChallengeId = id
+			cpAccoladeItemsById[id] = item
+			items[#items + 1] = item
+		end
+		return items
+	end
+
+	local function setModelValue(model, key, value)
+		if model == nil then return end
+		local sub = Engine.GetModel(model, key)
+		if sub == nil then
+			local okC, created = pcall(Engine.CreateModel, model, key)
+			if okC then sub = created end
+		end
+		if sub ~= nil then
+			pcall(Engine.SetModelValue, sub, value)
+		end
+	end
+
+	local function writeItemModel(model, item)
+		if model == nil or type(item) ~= "table" or type(item.models) ~= "table" then
+			return
+		end
+		for k, v in pairs(item.models) do
+			setModelValue(model, k, v)
+		end
+	end
+
+	DataSources.MissionRecordVaultChallengeInfo = {
+		getCount = function(controller)
+			local items = buildList()
+			return #items
+		end,
+		getItem = function(controller, index, listOrFilter)
+			local ok, result = pcall(function()
+				local items = buildList()
+				local actualIndex = index
+				local listRootCandidate = listOrFilter
+				-- Handle possible (controller, list, index) signature.
+				if type(index) == "userdata" and type(listOrFilter) == "number" then
+					listRootCandidate = index
+					actualIndex = listOrFilter
+				elseif type(index) == "table" and type(listOrFilter) == "number" then
+					listRootCandidate = index
+					actualIndex = listOrFilter
+				end
+				local item = items[actualIndex]
+				if type(listRootCandidate) == "userdata" then
+					local model = Engine.GetModel(listRootCandidate, tostring(actualIndex))
+					if model == nil then
+						model = Engine.CreateModel(listRootCandidate, tostring(actualIndex))
+					end
+					writeItemModel(model, item)
+					return model
+				end
+				local root = Engine.GetModelForController(controller)
+				if root == nil then return item end
+				local listRoot = Engine.GetModel(root, "cpChallengeAccolades")
+				if listRoot == nil then
+					listRoot = Engine.CreateModel(root, "cpChallengeAccolades")
+				end
+				local model = Engine.GetModel(listRoot, tostring(actualIndex))
+				if model == nil then
+					model = Engine.CreateModel(listRoot, tostring(actualIndex))
+				end
+				writeItemModel(model, item)
+				return model
+			end)
+			if ok then return result end
+			return nil
+		end,
+		prepare = function(controller, list, filter)
+			local ok, result = pcall(function()
+				local items = buildList()
+				local root = Engine.GetModelForController(controller)
+				local listRoot = nil
+				if root ~= nil then
+					listRoot = Engine.GetModel(root, "cpChallengeAccolades")
+					if listRoot == nil then
+						listRoot = Engine.CreateModel(root, "cpChallengeAccolades")
+					end
+				end
+				for i = 1, #items do
+					if listRoot ~= nil then
+						local model = Engine.GetModel(listRoot, tostring(i))
+						if model == nil then
+							model = Engine.CreateModel(listRoot, tostring(i))
+						end
+						writeItemModel(model, items[i])
+						if type(list) == "table" then
+							list[i] = { model = model, properties = items[i].properties, models = items[i].models }
+						end
+					elseif type(list) == "table" then
+						list[i] = items[i]
+					end
+				end
+				if type(list) == "table" then
+					list.count = #items
+				end
+				return true
+			end)
+			if ok then return result end
+			return true
+		end
+	}
+
+	DataSources.__cp_challenge_accolades_override = true
+	debugLog("challenge accolades datasource override installed")
+	return true
+end
+
+pcall(installChallengeAccoladesDatasource)
+
+local function installAccoladeIconOverride()
+	pcall(require, "ui.uieditor.widgets.MissionRecordVault.MissionRecordVault_AccoladesAccuracy")
+	if CoD == nil or type(CoD.MissionRecordVault_AccoladesAccuracy) ~= "table" then
+		return false
+	end
+	local oldNew = CoD.MissionRecordVault_AccoladesAccuracy.new
+	if type(oldNew) ~= "function" or CoD.MissionRecordVault_AccoladesAccuracy.__cp_icon_override == true then
+		return false
+	end
+	CoD.MissionRecordVault_AccoladesAccuracy.new = function(menu, controller)
+		local selfObj = oldNew(menu, controller)
+		pcall(function()
+			if selfObj == nil then return end
+			local function resolveModelValue(modelOrEvent)
+				if modelOrEvent == nil then return nil end
+				local okV, val = pcall(Engine.GetModelValue, modelOrEvent)
+				if okV and val ~= nil and val ~= "" then
+					return val
+				end
+				return nil
+			end
+			local function applyImage(modelOrEvent)
+				local val = resolveModelValue(modelOrEvent)
+				if (val == nil or val == "") and type(selfObj.getModel) == "function" then
+					local okM, m = pcall(selfObj.getModel, selfObj)
+					if okM and m ~= nil then
+						local imgModel = Engine.GetModel(m, "challengeImage")
+						if imgModel ~= nil then
+							val = Engine.GetModelValue(imgModel)
+						end
+					end
+				end
+				if val ~= nil and val ~= "" and selfObj.image ~= nil and type(selfObj.image.setImage) == "function" then
+					pcall(selfObj.image.setImage, selfObj.image, RegisterImage(val))
+				end
+			end
+			if type(selfObj.linkToElementModel) == "function" then
+				selfObj:linkToElementModel(selfObj, "challengeImage", true, function(model)
+					applyImage(model)
+				end)
+			end
+			if type(selfObj.subscribeToModel) == "function" and type(selfObj.getModel) == "function" then
+				local okM2, m2 = pcall(selfObj.getModel, selfObj)
+				if okM2 and m2 ~= nil then
+					local imgModel = Engine.GetModel(m2, "challengeImage")
+					if imgModel ~= nil then
+						pcall(selfObj.subscribeToModel, selfObj, imgModel, function(model)
+							applyImage(model)
+						end)
+					end
+				end
+			end
+			local oldSetModel = selfObj.setModel
+			if type(oldSetModel) == "function" then
+				selfObj.setModel = function(element, model, ctrl)
+					local r = oldSetModel(element, model, ctrl)
+					pcall(function()
+						if model ~= nil then
+							local imgModel = Engine.GetModel(model, "challengeImage")
+							if imgModel ~= nil then
+								applyImage(imgModel)
+							end
+						end
+					end)
+					return r
+				end
+			end
+			pcall(applyImage, nil)
+		end)
+		return selfObj
+	end
+	CoD.MissionRecordVault_AccoladesAccuracy.__cp_icon_override = true
+	debugLog("challenge accolade icon override installed")
+	return true
+end
+
+pcall(installAccoladeIconOverride)
+
+local function installYourBestOverride()
+	pcall(require, "ui.uieditor.widgets.MissionRecordVault.MissionRecordVault_YourBest")
+	if CoD == nil or type(CoD.MissionRecordVault_YourBest) ~= "table" then
+		return false
+	end
+	local oldNew = CoD.MissionRecordVault_YourBest.new
+	if type(oldNew) ~= "function" or CoD.MissionRecordVault_YourBest.__cp_progress_override == true then
+		return false
+	end
+	CoD.MissionRecordVault_YourBest.new = function(menu, controller)
+		local selfObj = oldNew(menu, controller)
+		pcall(function()
+			if selfObj == nil then return end
+			if selfObj.title ~= nil and type(selfObj.title.setText) == "function" then
+				selfObj.title:setText("PROGRESS")
+			end
+			if selfObj.value ~= nil then
+				if type(selfObj.value.setAlpha) == "function" then selfObj.value:setAlpha(1) end
+				local oldSetAlpha = selfObj.value.setAlpha
+				if type(oldSetAlpha) == "function" and selfObj.value.__cp_alpha_patched ~= true then
+					selfObj.value.__cp_alpha_patched = true
+					selfObj.value.setAlpha = function(elem, alpha, ...)
+						if selfObj.__cp_showProgress == true then
+							return oldSetAlpha(elem, 1, ...)
+						end
+						return oldSetAlpha(elem, alpha, ...)
+					end
+				end
+				local oldSetText = selfObj.value.setText
+				if type(oldSetText) == "function" and selfObj.value.__cp_text_patched ~= true then
+					selfObj.value.__cp_text_patched = true
+					selfObj.value.setText = function(elem, text, ...)
+						if selfObj.__cp_showProgress == true and selfObj.__cp_progressText ~= nil then
+							return oldSetText(elem, selfObj.__cp_progressText, ...)
+						end
+						return oldSetText(elem, text, ...)
+					end
+				end
+			end
+			selfObj.__cp_showProgress = true
+			local function applyPercent(model)
+				local pct = nil
+				local m = model
+				if m == nil and type(selfObj.getModel) == "function" then
+					local okM, gm = pcall(selfObj.getModel, selfObj)
+					if okM then m = gm end
+				end
+				if m ~= nil then
+					local pModel = Engine.GetModel(m, "progressPercent")
+					if pModel ~= nil then pct = Engine.GetModelValue(pModel) end
+					if pct == nil or pct == "" then
+						local cModel = Engine.GetModel(m, "currentValue")
+						local hModel = Engine.GetModel(m, "highestValue")
+						local cur = tonumber(cModel and Engine.GetModelValue(cModel) or 0) or 0
+						local maxv = tonumber(hModel and Engine.GetModelValue(hModel) or 0) or 0
+						local p = 0
+						if maxv > 0 then
+							p = math.floor((cur / maxv) * 100 + 0.5)
+						end
+						if p < 0 then p = 0 end
+						if p > 100 then p = 100 end
+						pct = tostring(p) .. "%"
+					end
+				end
+				if pct ~= nil and selfObj.value ~= nil and type(selfObj.value.setText) == "function" then
+					selfObj.__cp_progressText = tostring(pct)
+					pcall(selfObj.value.setText, selfObj.value, selfObj.__cp_progressText)
+					if type(selfObj.value.setAlpha) == "function" then
+						pcall(selfObj.value.setAlpha, selfObj.value, 1)
+					end
+				end
+			end
+			if type(selfObj.linkToElementModel) == "function" then
+				selfObj:linkToElementModel(selfObj, "progressPercent", true, function(_)
+					applyPercent(nil)
+				end)
+				selfObj:linkToElementModel(selfObj, "currentValue", true, function(_)
+					applyPercent(nil)
+				end)
+				selfObj:linkToElementModel(selfObj, "highestValue", true, function(_)
+					applyPercent(nil)
+				end)
+			end
+			local oldSetModel = selfObj.setModel
+			if type(oldSetModel) == "function" then
+				selfObj.setModel = function(element, model, ctrl)
+					local r = oldSetModel(element, model, ctrl)
+					pcall(applyPercent, model)
+					return r
+				end
+			end
+			pcall(applyPercent, nil)
+		end)
+		return selfObj
+	end
+	CoD.MissionRecordVault_YourBest.__cp_progress_override = true
+	debugLog("challenge yourbest override installed")
+	return true
+end
+
+pcall(installYourBestOverride)
+
+local function installScoreWidgetOverride()
+	pcall(require, "ui.uieditor.widgets.MissionRecordVault.MissionRecordVault_ScoreWidget")
+	if CoD == nil or type(CoD.MissionRecordVault_ScoreWidget) ~= "table" then
+		return false
+	end
+	local oldNew = CoD.MissionRecordVault_ScoreWidget.new
+	if type(oldNew) ~= "function" or CoD.MissionRecordVault_ScoreWidget.__cp_progress_override == true then
+		return false
+	end
+	CoD.MissionRecordVault_ScoreWidget.new = function(menu, controller)
+		local selfObj = oldNew(menu, controller)
+		pcall(function()
+			if selfObj == nil then return end
+			selfObj.__cp_showProgress = true
+			selfObj.__cp_progressText = "0%"
+
+			local function patchLabel(widget)
+				if widget == nil or type(widget.setText) ~= "function" or widget.__cp_text_patched == true then
+					return
+				end
+				widget.__cp_text_patched = true
+				local oldSetText = widget.setText
+				widget.setText = function(elem, text, ...)
+					if selfObj.__cp_showProgress == true then
+						return oldSetText(elem, "PROGRESS", ...)
+					end
+					return oldSetText(elem, text, ...)
+				end
+			end
+
+			local function patchValue(widget)
+				if widget == nil or widget.__cp_value_patched == true then
+					return
+				end
+				widget.__cp_value_patched = true
+				if type(widget.setText) == "function" then
+					local oldSetText = widget.setText
+					widget.setText = function(elem, text, ...)
+						if selfObj.__cp_showProgress == true and selfObj.__cp_progressText ~= nil then
+							return oldSetText(elem, selfObj.__cp_progressText, ...)
+						end
+						return oldSetText(elem, text, ...)
+					end
+				end
+				if type(widget.setAlpha) == "function" then
+					local oldSetAlpha = widget.setAlpha
+					widget.setAlpha = function(elem, alpha, ...)
+						if selfObj.__cp_showProgress == true then
+							return oldSetAlpha(elem, 1, ...)
+						end
+						return oldSetAlpha(elem, alpha, ...)
+					end
+				end
+			end
+
+			patchLabel(selfObj.TextBox40)
+			patchValue(selfObj.currentScore)
+			patchValue(selfObj.highestScore)
+
+			local function applyPercent(model)
+				local m = model
+				if m == nil and type(selfObj.getModel) == "function" then
+					local okM, gm = pcall(selfObj.getModel, selfObj)
+					if okM then m = gm end
+				end
+				local pct = nil
+				if m ~= nil then
+					local pModel = Engine.GetModel(m, "progressPercent")
+					if pModel ~= nil then pct = Engine.GetModelValue(pModel) end
+					if pct == nil or pct == "" then
+						local cModel = Engine.GetModel(m, "currentValue")
+						local hModel = Engine.GetModel(m, "highestValue")
+						local cur = tonumber(cModel and Engine.GetModelValue(cModel) or 0) or 0
+						local maxv = tonumber(hModel and Engine.GetModelValue(hModel) or 0) or 0
+						local p = 0
+						if maxv > 0 then
+							p = math.floor((cur / maxv) * 100 + 0.5)
+						end
+						if p < 0 then p = 0 end
+						if p > 100 then p = 100 end
+						pct = tostring(p) .. "%"
+					end
+				end
+				if pct ~= nil then
+					selfObj.__cp_progressText = tostring(pct)
+					if selfObj.TextBox40 ~= nil and type(selfObj.TextBox40.setText) == "function" then
+						pcall(selfObj.TextBox40.setText, selfObj.TextBox40, "PROGRESS")
+					end
+					if selfObj.currentScore ~= nil and type(selfObj.currentScore.setText) == "function" then
+						pcall(selfObj.currentScore.setText, selfObj.currentScore, selfObj.__cp_progressText)
+						if type(selfObj.currentScore.setAlpha) == "function" then pcall(selfObj.currentScore.setAlpha, selfObj.currentScore, 1) end
+					end
+					if selfObj.highestScore ~= nil and type(selfObj.highestScore.setText) == "function" then
+						pcall(selfObj.highestScore.setText, selfObj.highestScore, selfObj.__cp_progressText)
+					end
+				end
+			end
+
+			if type(selfObj.linkToElementModel) == "function" then
+				selfObj:linkToElementModel(selfObj, "progressPercent", true, function(_) applyPercent(nil) end)
+				selfObj:linkToElementModel(selfObj, "currentValue", true, function(_) applyPercent(nil) end)
+				selfObj:linkToElementModel(selfObj, "highestValue", true, function(_) applyPercent(nil) end)
+				selfObj:linkToElementModel(selfObj, "challengeProgressQuantity", true, function(_) applyPercent(nil) end)
+			end
+			local oldSetModel = selfObj.setModel
+			if type(oldSetModel) == "function" then
+				selfObj.setModel = function(element, model, ctrl)
+					local r = oldSetModel(element, model, ctrl)
+					pcall(applyPercent, model)
+					return r
+				end
+			end
+			pcall(applyPercent, nil)
+		end)
+		return selfObj
+	end
+	CoD.MissionRecordVault_ScoreWidget.__cp_progress_override = true
+	debugLog("challenge score widget override installed")
+	return true
+end
+
+pcall(installScoreWidgetOverride)
+
+local function installChallengeSelectedInfoOverride()
+	pcall(require, "ui.uieditor.widgets.MissionRecordVault.MissionRecordVault_ChallengeSelectedInfo")
+	if CoD == nil or type(CoD.MissionRecordVault_ChallengeSelectedInfo) ~= "table" then
+		return false
+	end
+	local oldNew = CoD.MissionRecordVault_ChallengeSelectedInfo.new
+	if type(oldNew) ~= "function" or CoD.MissionRecordVault_ChallengeSelectedInfo.__cp_progress_override == true then
+		return false
+	end
+	CoD.MissionRecordVault_ChallengeSelectedInfo.new = function(menu, controller)
+		pcall(installYourBestOverride)
+		pcall(installScoreWidgetOverride)
+		local selfObj = oldNew(menu, controller)
+		pcall(function()
+			if selfObj == nil then return end
+			local yb = selfObj.MissionRecordVaultYourBest
+			if yb ~= nil then
+				yb.__cp_showProgress = true
+				yb.__cp_progressText = yb.__cp_progressText or "0%"
+				if yb.title ~= nil and type(yb.title.setText) == "function" then
+					yb.title:setText("PROGRESS")
+				end
+				if yb.value ~= nil and type(yb.value.setAlpha) == "function" then
+					yb.value:setAlpha(1)
+				end
+				if yb.value ~= nil and type(yb.value.setAlpha) == "function" and yb.value.__cp_alpha_patched ~= true then
+					yb.value.__cp_alpha_patched = true
+					local oldSetAlpha = yb.value.setAlpha
+					yb.value.setAlpha = function(elem, alpha, ...)
+						if yb.__cp_showProgress == true then
+							return oldSetAlpha(elem, 1, ...)
+						end
+						return oldSetAlpha(elem, alpha, ...)
+					end
+				end
+			end
+			local score = selfObj.MissionRecordVaultScoreWidget0
+			if score ~= nil then
+				score.__cp_showProgress = true
+				score.__cp_progressText = score.__cp_progressText or "0%"
+				if score.TextBox40 ~= nil and type(score.TextBox40.setText) == "function" then
+					pcall(score.TextBox40.setText, score.TextBox40, "PROGRESS")
+				end
+				if score.currentScore ~= nil and type(score.currentScore.setAlpha) == "function" then
+					pcall(score.currentScore.setAlpha, score.currentScore, 1)
+				end
+			end
+		end)
+		return selfObj
+	end
+	CoD.MissionRecordVault_ChallengeSelectedInfo.__cp_progress_override = true
+	debugLog("challenge selected info override installed")
+	return true
+end
+
+pcall(installChallengeSelectedInfoOverride)
+
+local function installAccoladesMenuHook()
+	if LUI == nil or LUI.createMenu == nil or LUI.__cp_accolades_menu_hooked == true then
+		return false
+	end
+	local original = LUI.createMenu.CombatRecordAccolades
+	if type(original) ~= "function" then
+		return false
+	end
+	LUI.createMenu.CombatRecordAccolades = function(controller, ...)
+		pcall(installYourBestOverride)
+		pcall(installScoreWidgetOverride)
+		local menu = original(controller, ...)
+		local ok = pcall(function()
+			if menu == nil or menu.AccoladeList == nil then
+				return
+			end
+			pcall(installYourBestOverride)
+			pcall(installScoreWidgetOverride)
+			menu.AccoladeList:registerEventHandler("list_item_gain_focus", function(element, event)
+				pcall(MRV_SelectAccolade, menu, element, controller)
+				return nil
+			end)
+			menu.AccoladeList:registerEventHandler("gain_focus", function(element, event)
+				pcall(MRV_SelectAccolade, menu, element, controller)
+				return nil
+			end)
+			-- Also update when datasource/model changes.
+			local list = menu.AccoladeList
+			if type(list.getFirstSelectableItem) == "function" then
+				local okFirst, first = pcall(list.getFirstSelectableItem, list)
+				if okFirst and first ~= nil then
+					pcall(MRV_SelectAccolade, menu, first, controller)
+				end
+			end
+		end)
+		if not ok then
+			debugLog("challenge accolades menu hook failed")
+		end
+		return menu
+	end
+	LUI.__cp_accolades_menu_hooked = true
+	debugLog("challenge accolades menu hook installed")
+	return true
+end
+
+pcall(installAccoladesMenuHook)
+CP_InstallAccoladesMenuHook = installAccoladesMenuHook
+
+
+
+function MRV_SelectAccolade(menu, element, controller)
+	if menu == nil or element == nil then
+		return
+	end
+	local elementModel = nil
+	if type(element.getModel) == "function" then
+		local okM, m = pcall(element.getModel, element, controller)
+		if okM then elementModel = m end
+	end
+
+	local function readField(fieldName)
+		if elementModel == nil then return nil end
+		local src = Engine.GetModel(elementModel, fieldName)
+		if src == nil then
+			return nil
+		end
+		return Engine.GetModelValue(src)
+	end
+
+	local challengeId = readField("cpChallengeId")
+	local item = nil
+	if challengeId ~= nil then
+		local idNum = tonumber(challengeId)
+		if idNum ~= nil then
+			item = cpAccoladeItemsById[math.floor(idNum + 0.5)]
+		end
+	end
+	if item == nil and type(element) == "table" and type(element.cpChallengeId) == "number" then
+		item = cpAccoladeItemsById[element.cpChallengeId]
+	end
+
+	local challengeName = readField("challengeName")
+	local challengeDetails = readField("challengeDetails")
+	local progress = readField("challengeProgressQuantity")
+	local rewardName = readField("rewardName")
+	local rewardImage = readField("rewardImage")
+	local challengeImage = readField("challengeImage")
+	local completed = readField("completed")
+	local progressPercent = readField("progressPercent")
+	local currentValue = readField("currentValue")
+	local highestValue = readField("highestValue")
+
+	if item ~= nil and type(item.models) == "table" then
+		if challengeName == nil then challengeName = item.models.challengeName end
+		if challengeDetails == nil then challengeDetails = item.models.challengeDetails end
+		if progress == nil then progress = item.models.challengeProgressQuantity end
+		if rewardName == nil then rewardName = item.models.rewardName end
+		if rewardImage == nil then rewardImage = item.models.rewardImage end
+		if challengeImage == nil then challengeImage = item.models.challengeImage end
+		if completed == nil then completed = item.models.completed end
+		if progressPercent == nil then progressPercent = item.models.progressPercent end
+		if currentValue == nil then currentValue = item.models.currentValue end
+		if highestValue == nil then highestValue = item.models.highestValue end
+	end
+
+	if (progressPercent == nil or progressPercent == "") then
+		local cur = tonumber(currentValue) or 0
+		local maxv = tonumber(highestValue) or 0
+		local pct = 0
+		if maxv > 0 then
+			pct = math.floor((cur / maxv) * 100 + 0.5)
+			if pct < 0 then pct = 0 end
+			if pct > 100 then pct = 100 end
+		end
+		progressPercent = tostring(pct) .. "%"
+	end
+
+	-- Directly populate the selected-info widget (most reliable path).
+	local info = menu.MissionRecordVaultChallengeSelectedInfo
+	if info ~= nil then
+		if info.TextBox1 ~= nil and type(info.TextBox1.setText) == "function" and challengeName ~= nil then
+			local okT, text = pcall(LocalizeToUpperString, challengeName)
+			if not okT then text = tostring(challengeName) end
+			pcall(info.TextBox1.setText, info.TextBox1, text)
+		end
+		if info.TextBox2 ~= nil and type(info.TextBox2.setText) == "function" and challengeDetails ~= nil then
+			pcall(info.TextBox2.setText, info.TextBox2, tostring(challengeDetails))
+		end
+		if info.TextBox0 ~= nil and type(info.TextBox0.setText) == "function" then
+			local rewardText = rewardName
+			if rewardText == nil and item ~= nil and item.models ~= nil then
+				rewardText = item.models.rewardName
+			end
+			if rewardText ~= nil and rewardText ~= "" then
+				pcall(info.TextBox0.setAlpha, info.TextBox0, 1)
+				pcall(info.TextBox0.setText, info.TextBox0, tostring(rewardText))
+			end
+		end
+		if info.Image0 ~= nil and type(info.Image0.setImage) == "function" then
+			local img = rewardImage
+			if (img == nil or img == "") and item ~= nil and item.models ~= nil then
+				img = item.models.rewardImage
+			end
+			if img ~= nil and img ~= "" then
+				pcall(info.Image0.setAlpha, info.Image0, 1)
+				pcall(info.Image0.setImage, info.Image0, RegisterImage(img))
+			end
+		end
+		if info.MissionRecordVaultScoreWidget0 ~= nil then
+			local score = info.MissionRecordVaultScoreWidget0
+			score.__cp_showProgress = true
+			score.__cp_progressText = tostring(progressPercent or "0%")
+
+			if score.TextBox40 ~= nil and type(score.TextBox40.setText) == "function" then
+				if score.TextBox40.__cp_text_patched ~= true then
+					score.TextBox40.__cp_text_patched = true
+					local oldSetText = score.TextBox40.setText
+					score.TextBox40.setText = function(elem, text, ...)
+						if score.__cp_showProgress == true then
+							return oldSetText(elem, "PROGRESS", ...)
+						end
+						return oldSetText(elem, text, ...)
+					end
+				end
+				pcall(score.TextBox40.setText, score.TextBox40, "PROGRESS")
+			end
+
+			local function patchValueWidget(widget)
+				if widget == nil then return end
+				if type(widget.setText) == "function" and widget.__cp_text_patched ~= true then
+					widget.__cp_text_patched = true
+					local oldSetText = widget.setText
+					widget.setText = function(elem, text, ...)
+						if score.__cp_showProgress == true and score.__cp_progressText ~= nil then
+							return oldSetText(elem, score.__cp_progressText, ...)
+						end
+						return oldSetText(elem, text, ...)
+					end
+				end
+				if type(widget.setAlpha) == "function" and widget.__cp_alpha_patched ~= true then
+					widget.__cp_alpha_patched = true
+					local oldSetAlpha = widget.setAlpha
+					widget.setAlpha = function(elem, alpha, ...)
+						if score.__cp_showProgress == true then
+							return oldSetAlpha(elem, 1, ...)
+						end
+						return oldSetAlpha(elem, alpha, ...)
+					end
+				end
+			end
+
+			patchValueWidget(score.currentScore)
+			patchValueWidget(score.highestScore)
+
+			if score.currentScore ~= nil and type(score.currentScore.setText) == "function" then
+				pcall(score.currentScore.setText, score.currentScore, score.__cp_progressText)
+			end
+			if score.currentScore ~= nil and type(score.currentScore.setAlpha) == "function" then
+				pcall(score.currentScore.setAlpha, score.currentScore, 1)
+			end
+			if score.highestScore ~= nil and type(score.highestScore.setText) == "function" then
+				pcall(score.highestScore.setText, score.highestScore, score.__cp_progressText)
+			end
+			if score.highestScore ~= nil and type(score.highestScore.setAlpha) == "function" then
+				pcall(score.highestScore.setAlpha, score.highestScore, 1)
+			end
+		end
+
+		-- Replace "Your Best" with "Progress" and show percent.
+		if info.MissionRecordVaultYourBest ~= nil then
+			local yb = info.MissionRecordVaultYourBest
+			yb.__cp_showProgress = true
+			yb.__cp_progressText = tostring(progressPercent or "0%")
+
+			if yb.title ~= nil then
+				if type(yb.title.setText) == "function" and yb.title.__cp_text_patched ~= true then
+					yb.title.__cp_text_patched = true
+					local oldTitleSetText = yb.title.setText
+					yb.title.setText = function(elem, text, ...)
+						if yb.__cp_showProgress == true then
+							return oldTitleSetText(elem, "PROGRESS", ...)
+						end
+						return oldTitleSetText(elem, text, ...)
+					end
+				end
+				if type(yb.title.setText) == "function" then
+					pcall(yb.title.setText, yb.title, "PROGRESS")
+				end
+			end
+
+			if yb.value ~= nil then
+				if type(yb.value.setAlpha) == "function" and yb.value.__cp_alpha_patched ~= true then
+					yb.value.__cp_alpha_patched = true
+					local oldSetAlpha = yb.value.setAlpha
+					yb.value.setAlpha = function(elem, alpha, ...)
+						if yb.__cp_showProgress == true then
+							return oldSetAlpha(elem, 1, ...)
+						end
+						return oldSetAlpha(elem, alpha, ...)
+					end
+				end
+				if type(yb.value.setText) == "function" and yb.value.__cp_text_patched ~= true then
+					yb.value.__cp_text_patched = true
+					local oldSetText = yb.value.setText
+					yb.value.setText = function(elem, text, ...)
+						if yb.__cp_showProgress == true and yb.__cp_progressText ~= nil then
+							return oldSetText(elem, yb.__cp_progressText, ...)
+						end
+						return oldSetText(elem, text, ...)
+					end
+				end
+				if type(yb.value.setText) == "function" then
+					pcall(yb.value.setText, yb.value, yb.__cp_progressText)
+				end
+				if type(yb.value.setAlpha) == "function" then
+					pcall(yb.value.setAlpha, yb.value, 1)
+				end
+			end
+		end
+		-- Direct icon fallback for selected info (accolade widget uses hardcoded image by default).
+		local iconName = challengeImage
+		if (iconName == nil or iconName == "") and item ~= nil and item.models ~= nil then
+			iconName = item.models.challengeImage
+		end
+		if iconName ~= nil and iconName ~= "" then
+			local accoladeWidget = info.MissionRecordVaultAccolade
+			if accoladeWidget ~= nil and accoladeWidget.image ~= nil and type(accoladeWidget.image.setImage) == "function" then
+				pcall(accoladeWidget.image.setImage, accoladeWidget.image, RegisterImage(iconName))
+			end
+		end
+		if elementModel ~= nil and type(info.setModel) == "function" then
+			pcall(info.setModel, info, elementModel, controller)
+		end
+		-- Re-apply after model swap/update.
+		if iconName ~= nil and iconName ~= "" then
+			local accoladeWidget = info.MissionRecordVaultAccolade
+			if accoladeWidget ~= nil and accoladeWidget.image ~= nil and type(accoladeWidget.image.setImage) == "function" then
+				pcall(accoladeWidget.image.setImage, accoladeWidget.image, RegisterImage(iconName))
+			end
+		end
+	end
+
+	if elementModel == nil then
+		return
+	end
+
+	local menuModel = nil
+	if type(menu.getModel) == "function" then
+		local okMM, mm = pcall(menu.getModel, menu)
+		if okMM then menuModel = mm end
+	end
+	if menuModel == nil and controller ~= nil and Engine ~= nil and type(Engine.GetModelForController) == "function" then
+		local okR, root = pcall(Engine.GetModelForController, controller)
+		if okR and root ~= nil and type(Engine.GetModel) == "function" then
+			menuModel = Engine.GetModel(root, "CombatRecordAccolades")
+		end
+	end
+	if menuModel == nil then
+		return
+	end
+	local selectedAccolade = nil
+	if type(Engine.GetModel) == "function" then
+		selectedAccolade = Engine.GetModel(menuModel, "selectedAccolade")
+	end
+	if selectedAccolade == nil and type(Engine.CreateModel) == "function" then
+		local okC, created = pcall(Engine.CreateModel, menuModel, "selectedAccolade")
+		if okC then selectedAccolade = created end
+	end
+	if selectedAccolade == nil then
+		return
+	end
+
+	local function copyField(fieldName)
+		local src = Engine.GetModel(elementModel, fieldName)
+		if src == nil then
+			return
+		end
+		local value = Engine.GetModelValue(src)
+		local dst = Engine.GetModel(selectedAccolade, fieldName)
+		if dst == nil and type(Engine.CreateModel) == "function" then
+			local okD, createdD = pcall(Engine.CreateModel, selectedAccolade, fieldName)
+			if okD then dst = createdD end
+		end
+		if dst ~= nil and type(Engine.SetModelValue) == "function" then
+			pcall(Engine.SetModelValue, dst, value)
+		end
+	end
+
+	copyField("challengeName")
+	copyField("challengeDetails")
+	copyField("challengeDescription")
+	copyField("challengeImage")
+	copyField("centerText")
+	copyField("challengeProgressQuantity")
+	copyField("highestValue")
+	copyField("rewardName")
+	copyField("rewardImage")
+	copyField("challengeWidget")
+	copyField("completed")
+	copyField("isCompleted")
+	copyField("isLocked")
+end
+
+local function installChallengeRewardHook()
+	local leveling = getLevelingModule()
+	if type(leveling) ~= "table" then
+		return false
+	end
+	if leveling.__cp_challenge_reward_hooked == true then
+		return true
+	end
+	if type(leveling.addChallengeProgress) ~= "function" then
+		return false
+	end
+	local original = leveling.addChallengeProgress
+	leveling.addChallengeProgress = function(challengeId, amount)
+		local previous = 0
+		if type(leveling.getChallengeCount) == "function" then
+			local okPrev, prevValue = pcall(leveling.getChallengeCount, challengeId)
+			if okPrev and type(prevValue) == "number" then
+				previous = prevValue
+			end
+		end
+		local result = original(challengeId, amount)
+		pcall(CP_GrantChallengeReward, challengeId, previous, result)
+		return result
+	end
+	leveling.__cp_challenge_reward_hooked = true
+	debugLog("challenge reward hook installed")
+	return true
+end
+
+pcall(installChallengeRewardHook)
 
 -- Exposed so the leveling module can grant tokens without re-requiring this file.
 CPCustomMenus = CustomMenus

@@ -1,4 +1,4 @@
->mode,core
+﻿>mode,core
 >type,common
 
 #include "core_mod.class"
@@ -21,12 +21,13 @@ rawfile,ui/util/T7OverchargedUtil.lua
 rawfile,ui/uieditor/menus/spinner.lua
 
 stringtable,ui/leveling/camo_requirements_cp.csv
+stringtable,ui/leveling/challenges.csv
 
 
 scriptparsetree,scripts/shared/rank_shared.gsc
 
-scriptparsetree,scripts/shared/leveling.gsc
-scriptparsetree,scripts/shared/leveling.csc
+scriptparsetree,scripts/shared/persistence.gsc
+scriptparsetree,scripts/shared/persistence.csc
 scriptparsetree,scripts/shared/load_shared.gsc
 scriptparsetree,scripts/shared/load_shared.csc
 scriptparsetree,scripts/cp/_cp_mod.csc

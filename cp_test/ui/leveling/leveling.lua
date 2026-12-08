@@ -34,7 +34,6 @@ Leveling.STEP_XP = STEP_XP
 Leveling.LEVEL_CAP = LEVEL_CAP
 Leveling.MAX_XP = MAX_XP
 Leveling.EVENT_UPDATE = "leveling_update"
-Leveling.EVENT_LEVEL_UP = "leveling_level_up"
 
 -- Weapon progression: per-weapon dedicated curve, capped at level 7.
 -- XP required for next level: ((level - 1) * 500) + 1000 => 1000, 1500, 2000, ...
@@ -110,6 +109,13 @@ local state = {
 	levelCurveKnown = false,
 	weaponXpByItem = {},
 	weaponXpLoaded = false,
+	weaponKillsByItem = {},
+	weaponKillsLoaded = false,
+	challengeCounts = {},
+	challengesLoaded = false,
+	lastKillCounter = nil,
+	lastChallengeCounter = nil,
+	lastWeaponItem = nil,
 	applying = false,
 	attached = false,
 	weaponAwardArmed = false
@@ -456,6 +462,98 @@ function Leveling.getCamoProgress(itemIndex, camoId)
 	}
 end
 
+local function clampChallengeCount(value)
+	local count = toInteger(value, 0)
+	if count < 0 then
+		return 0
+	end
+	return count
+end
+
+local function parseChallengePayload(payload)
+	local map = {}
+	if type(payload) ~= "string" or payload == "" then
+		return map
+	end
+	for idText, countText in string.gmatch(payload, "(%d+):(%-?%d+)") do
+		local id = toInteger(idText, -1)
+		if id >= 0 then
+			map[id] = clampChallengeCount(countText)
+		end
+	end
+	return map
+end
+
+function Leveling.loadChallengeTable(force)
+	if state.challengesLoaded and not force then
+		return state.challengeCounts
+	end
+	local campaignRank = CampaignRank
+	local map = {}
+	if campaignRank ~= nil and type(campaignRank.LoadChallenge) == "function" then
+		local ok, value = pcall(campaignRank.LoadChallenge)
+		if ok then
+			map = parseChallengePayload(value)
+		end
+	end
+	state.challengeCounts = map
+	state.challengesLoaded = true
+	return state.challengeCounts
+end
+
+function Leveling.getChallengeCount(challengeId)
+	local id = toInteger(challengeId, -1)
+	if id < 0 then
+		return 0
+	end
+	local map = Leveling.loadChallengeTable(false)
+	return clampChallengeCount(map[id])
+end
+
+function Leveling.saveChallengeCount(challengeId, value)
+	local id = toInteger(challengeId, -1)
+	local count = clampChallengeCount(value)
+	local campaignRank = CampaignRank
+	if id < 0 then
+		return false
+	end
+	if campaignRank == nil or type(campaignRank.SaveChallenge) ~= "function" then
+		debugLog("save challenge skipped: native SaveChallenge unavailable")
+		return false
+	end
+	local ok, written = pcall(campaignRank.SaveChallenge, id, count)
+	debugLog("save challenge id=" .. tostring(id) .. " count=" .. tostring(count) .. " written=" .. tostring(written))
+	if ok and written == true then
+		state.challengeCounts[id] = count
+		state.challengesLoaded = true
+		return true
+	end
+	return false
+end
+
+function Leveling.addChallengeProgress(challengeId, amount)
+	local id = toInteger(challengeId, -1)
+	if id < 0 then
+		return 0
+	end
+	local gain = toInteger(amount, 1)
+	if gain <= 0 then
+		return Leveling.getChallengeCount(id)
+	end
+	local campaignRank = CampaignRank
+	if campaignRank ~= nil and type(campaignRank.IncrementChallenge) == "function" then
+		local ok, value = pcall(campaignRank.IncrementChallenge, id, gain)
+		if ok and type(value) == "number" then
+			local count = clampChallengeCount(value)
+			state.challengeCounts[id] = count
+			state.challengesLoaded = true
+			return count
+		end
+	end
+	local nextValue = clampChallengeCount(Leveling.getChallengeCount(id) + gain)
+	Leveling.saveChallengeCount(id, nextValue)
+	return Leveling.getChallengeCount(id)
+end
 function Leveling.loadWeaponXp(itemIndex)
 	local item = normalizeItemIndex(itemIndex)
 	local map = Leveling.loadWeaponXpTable(false)
@@ -549,10 +647,6 @@ local function getGlobalLevelingModel()
 		return nil
 	end
 	return Engine.GetModel(root, "Leveling")
-end
-
-local function createModel(root, name)
-	return Engine.CreateModel(root, name)
 end
 
 local function setDisplayValues(model, info)
@@ -709,14 +803,6 @@ function Leveling.getInfo(value)
 	}
 end
 
-function Leveling.awardXp(value, amount)
-	local gain = toInteger(amount, 0)
-	if gain < 0 then
-		gain = 0
-	end
-	return clampXp(clampXp(value) + gain)
-end
-
 function Leveling.loadXp(path)
 	local campaignRank = CampaignRank
 	if campaignRank == nil or type(campaignRank.LoadXP) ~= "function" then
@@ -744,14 +830,6 @@ end
 
 function Leveling.getModel()
 	local ok, model = pcall(getGlobalLevelingModel)
-	if ok then
-		return model
-	end
-	return nil
-end
-
-function Leveling.createModel(root, name)
-	local ok, model = pcall(createModel, root, name)
 	if ok then
 		return model
 	end
@@ -810,6 +888,8 @@ function Leveling.attachPersistence(element)
 		currentXp = fileXp
 	end
 	Leveling.loadWeaponXpTable(true)
+	Leveling.loadWeaponKillsTable(true)
+	Leveling.loadChallengeTable(true)
 	refreshWeaponOverrides()
 	debugLog("attach hasCurrent=" .. tostring(hasCurrent) .. " current=" .. toInteger(currentValue, 0) .. " file=" .. tostring(fileXp))
 	-- Baseline the "already saved" value from the file, not the live model: the model can
@@ -821,6 +901,20 @@ function Leveling.attachPersistence(element)
 	local subscribed = pcall(element.subscribeToModel, element, xpModel, onXpModelUpdated)
 
 	local weaponModel = Engine.GetModel(model, "weaponItemIndex")
+	if weaponModel ~= nil then
+		local okWv, wv = pcall(Engine.GetModelValue, weaponModel)
+		if okWv and wv ~= nil then
+			wv = toInteger(wv, -1)
+			if wv >= 0 then state.lastWeaponItem = wv end
+		end
+		pcall(element.subscribeToModel, element, weaponModel, function(wm)
+			local ok2, value = pcall(Engine.GetModelValue, wm)
+			if ok2 and value ~= nil then
+				value = toInteger(value, -1)
+				if value >= 0 then state.lastWeaponItem = value end
+			end
+		end)
+	end
 
 	local killOk = false
 	pcall(function()
@@ -855,7 +949,13 @@ function Leveling.attachPersistence(element)
 						for _ = 1, delta do Leveling.addWeaponKill(weaponItem) end
 						debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(weaponItem) .. " kills=" .. tostring(Leveling.getWeaponKills(weaponItem)))
 					else
-						local wi = state.lastWeaponItem; if wi ~= nil then for _ = 1, delta do Leveling.addWeaponKill(wi) end debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(wi) .. " kills=" .. tostring(Leveling.getWeaponKills(wi)) .. " src=last") else debugLog("kill +" .. tostring(delta) .. " weapon=nil") end
+						local wi = state.lastWeaponItem
+						if wi ~= nil then
+							for _ = 1, delta do Leveling.addWeaponKill(wi) end
+							debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(wi) .. " kills=" .. tostring(Leveling.getWeaponKills(wi)) .. " src=last")
+						else
+							debugLog("kill +" .. tostring(delta) .. " weapon=nil")
+						end
 					end
 				end)
 				if not ok2 then debugLog("kill cb err=" .. tostring(err2)) end
@@ -867,7 +967,59 @@ function Leveling.attachPersistence(element)
 			debugLog("kill model missing")
 		end
 	end)
-	debugLog("attach subscribed=" .. tostring(subscribed) .. " killSub=" .. tostring(killOk))
+
+	local challengeOk = false
+	pcall(function()
+		local challengeCounterModel = Engine.GetModel(model, "challengeCounter")
+		if challengeCounterModel == nil and type(Engine.CreateModel) == "function" then
+			local okC, created = pcall(Engine.CreateModel, model, "challengeCounter")
+			if okC then challengeCounterModel = created end
+		end
+		local challengeIdModel = Engine.GetModel(model, "challengeId")
+		if challengeIdModel == nil and type(Engine.CreateModel) == "function" then
+			local okC, created = pcall(Engine.CreateModel, model, "challengeId")
+			if okC then challengeIdModel = created end
+		end
+		if challengeCounterModel ~= nil then
+			local currentCount = tonumber(Engine.GetModelValue(challengeCounterModel))
+			if currentCount == nil and type(Engine.SetModelValue) == "function" then
+				pcall(Engine.SetModelValue, challengeCounterModel, 0)
+				currentCount = 0
+			end
+			state.lastChallengeCounter = currentCount and math.floor(currentCount + 0.5) or 0
+			local function onChallengeCounterUpdated()
+				local ok2, err2 = pcall(function()
+					local value = tonumber(Engine.GetModelValue(challengeCounterModel))
+					if value == nil then return end
+					value = math.floor(value + 0.5)
+					if state.lastChallengeCounter == nil then state.lastChallengeCounter = value return end
+					if value <= state.lastChallengeCounter then state.lastChallengeCounter = value return end
+					local delta = value - state.lastChallengeCounter
+					state.lastChallengeCounter = value
+					local challengeId = 0
+					if challengeIdModel ~= nil then
+						local okId, rawId = pcall(Engine.GetModelValue, challengeIdModel)
+						if okId and rawId ~= nil then
+							challengeId = toInteger(rawId, 0)
+						end
+					end
+					if challengeId > 0 then
+						local newCount = Leveling.addChallengeProgress(challengeId, delta)
+						debugLog("challenge +" .. tostring(delta) .. " id=" .. tostring(challengeId) .. " count=" .. tostring(newCount))
+					else
+						debugLog("challenge +" .. tostring(delta) .. " id missing")
+					end
+				end)
+				if not ok2 then debugLog("challenge cb err=" .. tostring(err2)) end
+			end
+			local subOk = pcall(element.subscribeToModel, element, challengeCounterModel, onChallengeCounterUpdated)
+			debugLog("challenge sub value=" .. tostring(state.lastChallengeCounter) .. " subOk=" .. tostring(subOk))
+			challengeOk = subOk and true or false
+		else
+			debugLog("challenge model missing")
+		end
+	end)
+	debugLog("attach subscribed=" .. tostring(subscribed) .. " killSub=" .. tostring(killOk) .. " challengeSub=" .. tostring(challengeOk))
 	state.attached = subscribed
 	return subscribed
 end

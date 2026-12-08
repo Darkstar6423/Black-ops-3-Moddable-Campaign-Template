@@ -378,6 +378,79 @@ local function setBarProgress(HudRef, progress)
 	bar:setLeftRight(false, false, BAR_X, BAR_X + (BAR_W * ratio))
 end
 
+local function popChallengeNotification()
+	if type(CP_PopChallengeNotification) == "function" then
+		local ok, item = pcall(CP_PopChallengeNotification)
+		if ok then
+			return item
+		end
+	end
+	return nil
+end
+
+local function showChallengeBanner(HudRef, item)
+	if HudRef == nil or HudRef.Leveling == nil or HudRef.Leveling.challengeBanner == nil then
+		return
+	end
+	local banner = HudRef.Leveling.challengeBanner
+	local line = HudRef.Leveling.challengeBannerText
+	local sub = HudRef.Leveling.challengeBannerSubText
+	local icon = HudRef.Leveling.challengeBannerIcon
+	local name = "Challenge Complete"
+	local image = "uie_t7_hud_notficationhighlight"
+	if type(item) == "table" then
+		if item.name ~= nil then name = tostring(item.name) end
+		if item.icon ~= nil and tostring(item.icon) ~= "" then image = tostring(item.icon) end
+	elseif item ~= nil then
+		name = tostring(item)
+	end
+	pcall(function()
+		line:setText(name)
+		sub:setText("CHALLENGE COMPLETE")
+		if HudRef.Leveling.challengeBannerBg ~= nil then
+			HudRef.Leveling.challengeBannerBg:setAlpha(0.75)
+		end
+		if icon ~= nil and RegisterImage ~= nil then
+			icon:setImage(RegisterImage(image))
+		end
+		-- Slide/fade in from slightly offscreen right (BO3-style linear tween).
+		banner:completeAnimation()
+		banner:setLeftRight(false, true, -390, 10)
+		banner:setAlpha(0)
+		banner:beginAnimation("cp_challenge_in", 180, false, false, CoD.TweenType.Linear)
+		banner:setLeftRight(false, true, -430, -30)
+		banner:setAlpha(1)
+	end)
+	if HudRef.Leveling.bannerTimer ~= nil then
+		pcall(HudRef.Leveling.bannerTimer.close, HudRef.Leveling.bannerTimer)
+		HudRef.Leveling.bannerTimer = nil
+	end
+	pcall(function()
+		local t = LUI.UITimer.new(3000, "cp_challenge_banner_hide")
+		HudRef.Leveling.bannerTimer = t
+		HudRef:addElement(t)
+	end)
+end
+
+local function pollChallengeBanner(HudRef)
+	if HudRef == nil or HudRef.Leveling == nil then
+		return
+	end
+	if HudRef.Leveling.challengeBanner ~= nil then
+		local alpha = 0
+		pcall(function()
+			alpha = tonumber(HudRef.Leveling.challengeBanner:getAlpha()) or 0
+		end)
+		if alpha > 0 then
+			return
+		end
+	end
+	local item = popChallengeNotification()
+	if type(item) == "table" and item.name ~= nil then
+		showChallengeBanner(HudRef, item)
+	end
+end
+
 local function refresh(HudRef)
 	if HudRef.Leveling == nil then
 		return
@@ -401,11 +474,13 @@ local function refresh(HudRef)
 	if isMax then
 		HudRef.Leveling.text:setText("LEVEL " .. playerLevel .. "  MAX")
 		setBarProgress(HudRef, 1)
+		pcall(pollChallengeBanner, HudRef)
 		return
 	end
 
 	HudRef.Leveling.text:setText("LEVEL " .. playerLevel)
 	setBarProgress(HudRef, into / needed)
+	pcall(pollChallengeBanner, HudRef)
 end
 
 local function createLevelingElements(HudRef)
@@ -455,6 +530,47 @@ local function createLevelingElements(HudRef)
 	HudRef.Leveling.menuInfo:setText("")
 	HudRef:addElement(HudRef.Leveling.menuInfo)
 
+	-- Simple challenge-complete banner (top-right), fed by custom_menus.lua reward hook queue.
+	HudRef.Leveling.challengeBanner = LUI.UIElement.new()
+	HudRef.Leveling.challengeBanner:setLeftRight(false, true, -430, -30)
+	HudRef.Leveling.challengeBanner:setTopBottom(true, false, 90, 152)
+	HudRef.Leveling.challengeBanner:setAlpha(0)
+	HudRef:addElement(HudRef.Leveling.challengeBanner)
+
+	HudRef.Leveling.challengeBannerBg = LUI.UIImage.new()
+	HudRef.Leveling.challengeBannerBg:setLeftRight(true, true, 0, 0)
+	HudRef.Leveling.challengeBannerBg:setTopBottom(true, true, 0, 0)
+	HudRef.Leveling.challengeBannerBg:setRGB(0, 0, 0)
+	HudRef.Leveling.challengeBannerBg:setAlpha(0.75)
+	HudRef.Leveling.challengeBanner:addElement(HudRef.Leveling.challengeBannerBg)
+
+	HudRef.Leveling.challengeBannerIcon = LUI.UIImage.new()
+	HudRef.Leveling.challengeBannerIcon:setLeftRight(true, false, 10, 58)
+	HudRef.Leveling.challengeBannerIcon:setTopBottom(true, false, 7, 55)
+	HudRef.Leveling.challengeBannerIcon:setAlpha(1)
+	HudRef.Leveling.challengeBannerIcon:setImage(RegisterImage("uie_t7_hud_notficationhighlight"))
+	HudRef.Leveling.challengeBanner:addElement(HudRef.Leveling.challengeBannerIcon)
+
+	HudRef.Leveling.challengeBannerSubText = LUI.UIText.new()
+	HudRef.Leveling.challengeBannerSubText:setLeftRight(true, true, 68, -12)
+	HudRef.Leveling.challengeBannerSubText:setTopBottom(true, false, 10, 28)
+	HudRef.Leveling.challengeBannerSubText:setTTF("fonts/default.ttf")
+	HudRef.Leveling.challengeBannerSubText:setAlignment(Enum.LUIAlignment.LUI_ALIGNMENT_LEFT)
+	HudRef.Leveling.challengeBannerSubText:setRGB(1, 0.86, 0.2)
+	HudRef.Leveling.challengeBannerSubText:setAlpha(1)
+	HudRef.Leveling.challengeBannerSubText:setText("CHALLENGE COMPLETE")
+	HudRef.Leveling.challengeBanner:addElement(HudRef.Leveling.challengeBannerSubText)
+
+	HudRef.Leveling.challengeBannerText = LUI.UIText.new()
+	HudRef.Leveling.challengeBannerText:setLeftRight(true, true, 68, -12)
+	HudRef.Leveling.challengeBannerText:setTopBottom(true, false, 30, 52)
+	HudRef.Leveling.challengeBannerText:setTTF("fonts/default.ttf")
+	HudRef.Leveling.challengeBannerText:setAlignment(Enum.LUIAlignment.LUI_ALIGNMENT_LEFT)
+	HudRef.Leveling.challengeBannerText:setRGB(1, 1, 1)
+	HudRef.Leveling.challengeBannerText:setAlpha(1)
+	HudRef.Leveling.challengeBannerText:setText("")
+	HudRef.Leveling.challengeBanner:addElement(HudRef.Leveling.challengeBannerText)
+
 	local function onLevelingChange()
 		refresh(HudRef)
 	end
@@ -475,10 +591,26 @@ local function createLevelingElements(HudRef)
 		HudRef:addElement(LUI.UITimer.new(250, "leveling_menu_poll"))
 	end
 
+	local function onChallengeBannerHide()
+		if HudRef ~= nil and HudRef.Leveling ~= nil and HudRef.Leveling.challengeBanner ~= nil then
+			pcall(function()
+				local banner = HudRef.Leveling.challengeBanner
+				banner:completeAnimation()
+				banner:beginAnimation("cp_challenge_out", 180, false, false, CoD.TweenType.Linear)
+				banner:setLeftRight(false, true, -390, 10)
+				banner:setAlpha(0)
+			end)
+		end
+		if HudRef ~= nil and HudRef.Leveling ~= nil and HudRef.Leveling.bannerTimer ~= nil then
+			pcall(HudRef.Leveling.bannerTimer.close, HudRef.Leveling.bannerTimer)
+			HudRef.Leveling.bannerTimer = nil
+		end
+	end
+
 	HudRef:registerEventHandler(Leveling.EVENT_UPDATE, onLevelingEvent)
-	HudRef:registerEventHandler(Leveling.EVENT_LEVEL_UP, onLevelingEvent)
 	HudRef:registerEventHandler("leveling_refresh", onLevelingEvent)
 	HudRef:registerEventHandler("leveling_menu_poll", onMenuPoll)
+	HudRef:registerEventHandler("cp_challenge_banner_hide", onChallengeBannerHide)
 	pcall(addRefreshTimer)
 	pcall(addMenuTimer)
 
@@ -493,12 +625,17 @@ local function createLevelingElements(HudRef)
 		if element == nil or element.Leveling == nil then
 			return
 		end
+		if element.Leveling.bannerTimer ~= nil then
+			pcall(element.Leveling.bannerTimer.close, element.Leveling.bannerTimer)
+			element.Leveling.bannerTimer = nil
+		end
 		local children = {
 			element.Leveling.background,
 			element.Leveling.text,
 			element.Leveling.barTrack,
 			element.Leveling.barFill,
 			element.Leveling.menuInfo,
+			element.Leveling.challengeBanner,
 		}
 		for i = 1, #children do
 			local child = children[i]
@@ -841,9 +978,6 @@ hookPauseMenuHooks = function()
 	pcall(hookStartMenuMain)
 end
 
-if ENABLE_HUD_INJECTION then
-	pcall(hookMenuBuilders)
-end
 if ENABLE_PAUSE_OVERRIDES then
 	pcall(hookPauseMenuHooks)
 end
