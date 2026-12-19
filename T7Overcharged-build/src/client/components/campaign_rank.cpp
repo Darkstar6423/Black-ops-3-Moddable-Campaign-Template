@@ -21,6 +21,7 @@ namespace
 	constexpr const char* WEAPON_XP_DVAR = "cp_test_leveling_weaponxp";
 	constexpr const char* WEAPON_KILLS_DVAR = "cp_test_leveling_weaponkills";
 	constexpr const char* CHALLENGES_DVAR = "cp_test_leveling_challenges";
+	constexpr const char* COLLECTIBLES_DVAR = "cp_test_leveling_collectibles";
 	constexpr const char* KIT_RESTORE_DVAR = "cp_test_leveling_kits_restore";
 	constexpr const char* LOADED_DVAR = "cp_test_leveling_loaded";
 	constexpr const char* PURCHASED_ITEMS_DVAR = "cp_test_purchased_items";
@@ -28,6 +29,7 @@ namespace
 	constexpr size_t MAX_WEAPON_XP_ENTRIES = 512;
 	constexpr size_t MAX_WEAPON_KILL_ENTRIES = 512;
 	constexpr size_t MAX_CHALLENGE_ENTRIES = 128;
+	constexpr size_t MAX_COLLECTIBLE_ENTRIES = 256;
 
 	std::mutex save_mutex;
 	char configured_save_path[MAX_PATH] = {};
@@ -51,6 +53,9 @@ namespace
 		size_t challenge_count_entries = 0;
 		long long purchased[MAX_PURCHASED_ITEMS] = {};
 		size_t purchased_count = 0;
+		char collectible_map[MAX_COLLECTIBLE_ENTRIES][64] = {};
+		long long collectible_index[MAX_COLLECTIBLE_ENTRIES] = {};
+		size_t collectible_count_entries = 0;
 	};
 
 	void game_folder(char* output, size_t size)
@@ -556,6 +561,81 @@ namespace
 		return 0;
 	}
 
+	bool has_collectible(const saved_rank& saved, const char* map_name, long long index)
+	{
+		if (map_name == nullptr || map_name[0] == '\0' || index < 0)
+		{
+			return false;
+		}
+		for (size_t entry = 0; entry < saved.collectible_count_entries; ++entry)
+		{
+			if (saved.collectible_index[entry] == index &&
+				strcmp(saved.collectible_map[entry], map_name) == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void set_collectible(saved_rank& saved, const char* map_name, long long index)
+	{
+		if (map_name == nullptr || map_name[0] == '\0' || index < 0 || index >= 1000)
+		{
+			return;
+		}
+		if (has_collectible(saved, map_name, index))
+		{
+			return;
+		}
+		if (saved.collectible_count_entries < MAX_COLLECTIBLE_ENTRIES)
+		{
+			strncpy_s(saved.collectible_map[saved.collectible_count_entries], MAX_COLLECTIBLE_ENTRIES > 0 ? 64 : 64, map_name, _TRUNCATE);
+			saved.collectible_index[saved.collectible_count_entries] = index;
+			++saved.collectible_count_entries;
+		}
+	}
+
+	void parse_collectibles(const char* data, size_t size, saved_rank& saved)
+	{
+		const char* begin = nullptr;
+		const char* end = nullptr;
+		if (!parse_value_text(data, size, "collectibles", &begin, &end))
+		{
+			return;
+		}
+		while (begin < end)
+		{
+			const char* comma = begin;
+			while (comma < end && *comma != ',')
+			{
+				++comma;
+			}
+			const char* dot = comma;
+			while (dot > begin && *(dot - 1) != '.')
+			{
+				--dot;
+			}
+			if (dot > begin && dot <= comma)
+			{
+				const size_t map_length = static_cast<size_t>((dot - 1) - begin);
+				if (map_length > 0 && map_length < 64)
+				{
+					char map_name[64] = {};
+					memcpy(map_name, begin, map_length);
+					map_name[map_length] = '\0';
+					const long long index = parse_decimal(dot, comma);
+					set_collectible(saved, map_name, index);
+				}
+			}
+			if (comma == end)
+			{
+				break;
+			}
+			begin = comma + 1;
+		}
+	}
+
 	void parse_challenges(const char* data, size_t size, saved_rank& saved)
 	{
 		const char* begin = nullptr;
@@ -698,6 +778,7 @@ namespace
 		parse_weapon_kills(data, length, saved);
 		parse_challenges(data, length, saved);
 		parse_purchased(data, length, saved);
+		parse_collectibles(data, length, saved);
 
 		if (saved.xp < 0) saved.xp = 0;
 		if (saved.rank < 1) saved.rank = 1;
@@ -837,6 +918,44 @@ namespace
 		return true;
 	}
 
+	bool serialize_collectibles(const saved_rank& saved, char* output, size_t size)
+	{
+		if (size == 0)
+		{
+			return false;
+		}
+
+		output[0] = '\0';
+		size_t output_length = 0;
+
+		for (size_t index = 0; index < saved.collectible_count_entries; ++index)
+		{
+			char value[80] = {};
+			const int written = _snprintf_s(value, sizeof(value), _TRUNCATE, "%s.%lld", saved.collectible_map[index], saved.collectible_index[index]);
+			if (written <= 0)
+			{
+				continue;
+			}
+
+			const size_t value_length = strlen(value);
+			const size_t separator = output_length == 0 ? 0 : 1;
+			if (output_length + separator + value_length + 1 >= size)
+			{
+				break;
+			}
+
+			if (separator != 0)
+			{
+				output[output_length++] = ',';
+			}
+			memcpy(output + output_length, value, value_length);
+			output_length += value_length;
+			output[output_length] = '\0';
+		}
+
+		return true;
+	}
+
 	bool serialize_purchased(const saved_rank& saved, char* output, size_t size)
 	{
 		if (size == 0)
@@ -881,14 +1000,16 @@ namespace
 		thread_local char weaponxp_data[8192];
 		thread_local char weaponkills_data[8192];
 		thread_local char challenges_data[4096];
+		thread_local char collectibles_data[8192];
 		serialize_purchased(saved, purchased_data, sizeof(purchased_data));
 		serialize_weapon_xp(saved, weaponxp_data, sizeof(weaponxp_data));
 		serialize_weapon_kills(saved, weaponkills_data, sizeof(weaponkills_data));
 		serialize_challenges(saved, challenges_data, sizeof(challenges_data));
+		serialize_collectibles(saved, collectibles_data, sizeof(collectibles_data));
 
 				const int length = _snprintf_s(output, size, _TRUNCATE,
-			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\nchallenges=%s\r\npurchased=%s\r\n",
-			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, weaponkills_data, challenges_data, purchased_data);
+			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\nchallenges=%s\r\npurchased=%s\r\ncollectibles=%s\r\n",
+			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, weaponkills_data, challenges_data, purchased_data, collectibles_data);
 		return length > 0;
 	}
 
@@ -923,6 +1044,10 @@ namespace
 		char purchased[2048] = {};
 		serialize_purchased(saved, purchased, sizeof(purchased));
 		game::Dvar_SetFromStringByName(PURCHASED_ITEMS_DVAR, purchased, true);
+
+		char collectibles[8192] = {};
+		serialize_collectibles(saved, collectibles, sizeof(collectibles));
+		game::Dvar_SetFromStringByName(COLLECTIBLES_DVAR, collectibles, true);
 
 		game::Dvar_SetFromStringByName(LOADED_DVAR, saved.valid ? "1" : "0", true);
 	}
@@ -1253,6 +1378,55 @@ namespace campaign_rank
 		lua::lua_pushnumber(s, static_cast<lua::HksNumber>(written ? count : get_challenge_count(saved, id)));
 		return 1;
 	}
+	int load_collectibles(lua::lua_State* s)
+	{
+		ensure_save_file();
+		const auto saved = read_saved_rank();
+		publish_dvars(saved);
+
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc >= 2 && hks::hksi_lua_isstring(s, 1) && lua::lua_isnumber(s, 2))
+		{
+			const char* map_name = lua::lua_tostring(s, 1);
+			const auto index = static_cast<long long>(lua::lua_tonumber(s, 2));
+			lua::lua_pushboolean(s, has_collectible(saved, map_name, index) ? 1 : 0);
+			return 1;
+		}
+
+		char collectibles[8192] = {};
+		serialize_collectibles(saved, collectibles, sizeof(collectibles));
+		lua::lua_pushlstring(s, collectibles, strlen(collectibles));
+		return 1;
+	}
+
+	int save_collectible(lua::lua_State* s)
+	{
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc < 2 || !hks::hksi_lua_isstring(s, 1) || !lua::lua_isnumber(s, 2))
+		{
+			return lua::luaL_error(s, "CampaignRank.SaveCollectible requires map name and index");
+		}
+
+		const char* map_name = lua::lua_tostring(s, 1);
+		if (map_name == nullptr || map_name[0] == '\0')
+		{
+			lua::lua_pushboolean(s, 0);
+			return 1;
+		}
+
+		auto saved = read_saved_rank();
+		const auto index = static_cast<long long>(lua::lua_tonumber(s, 2));
+		set_collectible(saved, map_name, index);
+		saved.valid = true;
+		const bool written = write_saved_rank(saved);
+		if (written)
+		{
+			publish_dvars(saved);
+		}
+		lua::lua_pushboolean(s, written ? 1 : 0);
+		return 1;
+	}
+
 	int is_purchased_item(lua::lua_State* s)
 	{
 		if (hks::hksi_lua_gettop(s) < 1 || !lua::lua_isnumber(s, 1))
@@ -1411,6 +1585,8 @@ namespace campaign_rank
 				{"LoadChallenge", load_challenge},
 				{"SaveChallenge", save_challenge},
 				{"IncrementChallenge", increment_challenge},
+				{"LoadCollectibles", load_collectibles},
+				{"SaveCollectible", save_collectible},
 				{"IsPurchasedItem", is_purchased_item},
 				{"SavePurchasedItem", save_purchased_item},
 				{"SetKitRestore", set_kit_restore},
