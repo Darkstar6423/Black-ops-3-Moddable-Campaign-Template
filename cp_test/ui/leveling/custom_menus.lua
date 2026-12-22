@@ -41,7 +41,6 @@ end
 
 
 local CustomMenus = {}
-local consumePendingKits
 local cachedKits = nil
 
 local function debugLog(message)
@@ -390,6 +389,16 @@ local function setSavedKits(count)
 end
 
 function CustomMenus.getSavedKits()
+	local okRoot, root = pcall(Engine.GetModelForController, 0)
+	if okRoot and root ~= nil then
+		local okModel, model = pcall(Engine.GetModel, root, "unlockTokensCount")
+		if okModel and model ~= nil then
+			local okValue, value = pcall(Engine.GetModelValue, model)
+			if okValue and type(value) == "number" then
+				return setSavedKits(value)
+			end
+		end
+	end
 	if cachedKits ~= nil then
 		return cachedKits
 	end
@@ -403,41 +412,25 @@ function CustomMenus.getSavedKits()
 	return setSavedKits(saved)
 end
 
-function CustomMenus.spendSavedKit(controller)
-	consumePendingKits()
+local function cpKitCost(index)
+	return 1
+end
+
+function CustomMenus.spendSavedKit(controller, cost)
+	cost = cost or 1
 	local kits = CustomMenus.getSavedKits()
-	if kits <= 0 or CampaignRank == nil or type(CampaignRank.SaveKits) ~= "function" then
+	if kits < cost or CampaignRank == nil or type(CampaignRank.SaveKits) ~= "function" then
 		return false
 	end
-	local remaining = kits - 1
+	local remaining = kits - cost
 	local ok = pcall(CampaignRank.SaveKits, remaining)
 	if not ok then
 		return false
 	end
 	setSavedKits(remaining)
 	CustomMenus.setControllerKitModels(controller or 0)
-	debugLog("kits spent=1 remaining=" .. remaining)
+	debugLog("kits spent=" .. cost .. " remaining=" .. remaining)
 	return true
-end
-
-consumePendingKits = function()
-	local ok, pending = pcall(Engine.DvarInt, nil, "cp_test_leveling_kits_add")
-	if not ok then
-		return
-	end
-	local amount = toNonNegativeInteger(pending, 0)
-	if amount <= 0 then
-		return
-	end
-	local total = CustomMenus.getSavedKits() + amount
-	if CampaignRank == nil or type(CampaignRank.SaveKits) ~= "function" then
-		return
-	end
-	local okSave = pcall(CampaignRank.SaveKits, total)
-	if okSave then
-		setSavedKits(total)
-		pcall(Engine.SetDvar, "cp_test_leveling_kits_add", "0")
-	end
 end
 
 -- Grants unlock tokens (fabrication kits). Level-ups call this; it keeps the cached
@@ -583,34 +576,25 @@ local function savePurchasedItem(index)
 end
 
 -- Purchased items live only in the CampaignRank save file, so the engine (and
--- therefore GSC) sees them as not purchased. Publish the owned index list to
--- the cp_test_purchased_items dvar so the spawn-time grant in persistence.gsc
--- can apply them (notably cybercore "_pro" upgrades, which are a flag rather
--- than a separate equip). The list is probed once per session and then kept
--- in memory; new purchases are added as they happen.
-local cpPurchasedCache = nil
+-- therefore GSC) sees them as not purchased. Publish the owned index list so
+-- the purchase sync can send it to the server (cybercore "_pro" upgrades are a
+-- flag rather than a separate equip). The whole list is re-read from the save
+-- on every publish.
 local CP_PURCHASED_PROBE_MAX = 1024
 
 function CP_PublishPurchasedItems(extraIndex)
-	-- An empty cache usually means the probe ran before CampaignRank was
-	-- enabled/saved data loaded; reprobe instead of caching the empty set.
-	if cpPurchasedCache ~= nil and next(cpPurchasedCache) == nil and extraIndex == nil then
-		cpPurchasedCache = nil
-	end
-	if cpPurchasedCache == nil then
-		cpPurchasedCache = {}
-		for index = 0, CP_PURCHASED_PROBE_MAX do
-			if savedItemPurchased(index) then
-				cpPurchasedCache[index] = true
-			end
+	local owned = {}
+	for index = 0, CP_PURCHASED_PROBE_MAX do
+		if savedItemPurchased(index) then
+			owned[index] = true
 		end
 	end
 	local extra = tonumber(extraIndex)
 	if extra ~= nil and extra >= 0 then
-		cpPurchasedCache[extra] = true
+		owned[extra] = true
 	end
 	local indexes = {}
-	for index in pairs(cpPurchasedCache) do
+	for index in pairs(owned) do
 		indexes[#indexes + 1] = index
 	end
 	table.sort(indexes)
@@ -619,20 +603,22 @@ function CP_PublishPurchasedItems(extraIndex)
 		parts[i] = tostring(indexes[i])
 	end
 	local joined = table.concat(parts, ",")
+	local okProbe, probeResult = pcall(CampaignRank.IsPurchasedItem, 11)
+	debugLog("published purchased items count=" .. #indexes .. " campaignRank=" .. type(CampaignRank) .. " probe11 ok=" .. tostring(okProbe) .. " result=" .. tostring(probeResult))
 	if joined == "" and Engine ~= nil and type(Engine.DvarString) == "function" then
-		-- This Lua context may probe before the save data is available and
-		-- get an empty result. Never overwrite a good published list with it.
-		local current = nil
-		pcall(function() current = Engine.DvarString(nil, "cp_test_purchased_items") end)
-		if type(current) == "string" and current ~= "" then
+		local okCur, current = pcall(Engine.DvarString, nil, "cp_test_purchased_items")
+		if okCur and type(current) == "string" and current ~= "" then
 			return current
 		end
 	end
 	if Engine ~= nil and type(Engine.SetDvar) == "function" then
 		pcall(Engine.SetDvar, "cp_test_purchased_items", joined)
 	end
-	if #indexes > 0 then
-		debugLog("published purchased items count=" .. #indexes)
+	if Engine ~= nil and type(Engine.SendMenuResponse) == "function" then
+		local okSend, errSend = pcall(Engine.SendMenuResponse, 0, "cp_purchases", "purchases:" .. joined)
+		if not okSend then
+			debugLog("send purchases err=" .. tostring(errSend))
+		end
 	end
 	return joined
 end
@@ -1856,10 +1842,6 @@ local function applyCamoKillOverrides()
 				-- menu's PreLoad calls CoD.AARUtilityCP.SetupUIModels. Match any
 				-- AAR menu name (CPAAR, TrainingSimAAR, ...), not just CPAAR.
 				debugLog("campaign AAR menu build " .. name)
-				-- Bank any live dvar XP before the AAR prefetch/LoadXP calls run.
-				if type(CP_PersistLiveXp) == "function" then
-					pcall(CP_PersistLiveXp, "aar menu build")
-				end
 				if type(CP_InstallAARRankHooks) == "function" then
 					pcall(CP_InstallAARRankHooks)
 				end
@@ -2208,48 +2190,214 @@ local function applyMulticoreLockOverride()
 	debugLog("multicore lock override installed locked=" .. tostring(locked))
 end
 
-local function applyActionLogging()
-	if type(TryPurchaseCybercoreAbility) == "function" then
-		local original = TryPurchaseCybercoreAbility
-		TryPurchaseCybercoreAbility = function(element, item, controller, ...)
-			local okValues, prereq, base, upgrade = pcall(function()
-				if element == nil or type(element.getModel) ~= "function" then
-					return nil, nil, nil
-				end
-				local model = element:getModel()
-				if model == nil then
-					return nil, nil, nil
-				end
-				local function value(name)
-					local child = Engine.GetModel(model, name)
-					if child == nil then
-						return nil
-					end
-					return Engine.GetModelValue(child)
-				end
-				return value("prereqItemIndex"), value("baseItemIndex"), value("upgradeItemIndex")
-			end)
-			if okValues then
-				debugLog("cybercore purchase action prereq=" .. tostring(prereq) .. " base=" .. tostring(base) .. " upgrade=" .. tostring(upgrade))
-				local function state(index)
-					if index == nil then
-						return "nil"
-					end
-					return tostring(index) .. "/saved=" .. tostring(savedItemPurchased(index))
-				end
-				debugLog("cybercore purchase states prereq=" .. state(prereq) .. " base=" .. state(base) .. " upgrade=" .. state(upgrade))
-			else
-				debugLog("cybercore purchase action")
-			end
-			return original(element, item, controller, ...)
+local function cpCybercoreBaseFromIndex(idx)
+	if idx >= 100 and idx <= 106 then return idx end
+	if idx >= 114 and idx <= 120 then return idx end
+	if idx >= 107 and idx <= 113 then return idx - 7 end
+	if idx >= 121 and idx <= 127 then return idx - 7 end
+	return nil
+end
+
+function cpFillCybercoreIndexes(element)
+	debugLog("cp fill start element=" .. type(element) .. " hasGetModel=" .. tostring(element ~= nil and type(element.getModel) == "function"))
+	if element == nil or type(element.getModel) ~= "function" then return end
+	local model = element:getModel()
+	debugLog("cp fill model=" .. tostring(model ~= nil))
+	if model == nil then return end
+	local function modelValue(name)
+		local m = Engine.GetModel(model, name)
+		if m == nil then return nil end
+		return Engine.GetModelValue(m)
+	end
+	local base = tonumber(modelValue("baseItemIndex")) or tonumber(element.baseItemIndex)
+	local upgrade = tonumber(modelValue("upgradeItemIndex")) or tonumber(element.upgradeItemIndex)
+	local prereq = tonumber(modelValue("prereqItemIndex")) or tonumber(element.prereqItemIndex)
+	debugLog("cybercore fill model base=" .. tostring(modelValue("baseItemIndex")) .. " upgrade=" .. tostring(modelValue("upgradeItemIndex")) .. " prereq=" .. tostring(modelValue("prereqItemIndex")) .. " table base=" .. tostring(element.baseItemIndex))
+	if base == nil and upgrade == nil then return end
+	if base == nil then base = upgrade - 7 end
+	if upgrade == nil then upgrade = base + 7 end
+	local function set(name, v)
+		local m = Engine.GetModel(model, name)
+		if m == nil then m = Engine.CreateModel(model, name) end
+		if m ~= nil then Engine.SetModelValue(m, v) end
+	end
+	set("prereqItemIndex", prereq or -1)
+	set("baseItemIndex", base)
+	set("upgradeItemIndex", upgrade)
+	debugLog("cybercore fill set base=" .. tostring(base) .. " upgrade=" .. tostring(upgrade))
+end
+
+CP_MELEE_STRIKE_SLOTS = {
+	{ slot = "cybercom_ability1", base = 104, pro = 111 },
+	{ slot = "cybercom_ability2", base = 119, pro = 126 },
+	{ slot = "cybercom_ability3", base = 130, pro = 137 },
+}
+
+local function cpApplyMeleeLoadout()
+	local controller = 0
+	local classNum = 0
+	if CoD ~= nil and type(CoD.perController) == "table" and CoD.perController[controller] ~= nil then
+		classNum = CoD.perController[controller].classNum or 0
+	end
+	local empty = (CoD ~= nil and CoD.CACUtility ~= nil and CoD.CACUtility.EmptyItemIndex) or 0
+	local changed = false
+	for _, strike in ipairs(CP_MELEE_STRIKE_SLOTS) do
+		local want = nil
+		if savedItemPurchased(strike.pro) then
+			want = strike.pro
+		elseif savedItemPurchased(strike.base) then
+			want = strike.base
+		end
+		local okCur, cur = pcall(Engine.GetClassItem, controller, classNum, strike.slot)
+		cur = okCur and tonumber(cur) or nil
+		debugLog("cp melee loadout check slot=" .. strike.slot .. " current=" .. tostring(cur) .. " want=" .. tostring(want))
+		if want == nil and cur ~= nil and cur > empty and cur < 100 then
+			want = empty
+		end
+		if want ~= nil then
+			local okSet, errSet = pcall(Engine.SetClassItem, controller, classNum, strike.slot, want, nil)
+			debugLog("cp melee loadout slot=" .. strike.slot .. " item=" .. tostring(want) .. " set ok=" .. tostring(okSet) .. " err=" .. tostring(errSet))
+			changed = changed or okSet
 		end
 	end
+	if changed then
+		local okSave, errSave = pcall(Engine.Exec, controller, "saveLoadout cp")
+		debugLog("cp melee loadout save ok=" .. tostring(okSave) .. " err=" .. tostring(errSave))
+	end
+end
+
+CP_DEFAULT_CYBERCORE_IDS = { [100] = true, [114] = true, [128] = true }
+
+CP_PRO_DISPLAY_KEYS = {
+	[107] = "WEAPON_GADGET_SYSTEM_OVERLOAD_PRO", [108] = "WEAPON_GADGET_EXO_BREAKDOWN_PRO",
+	[109] = "WEAPON_GADGET_SERVO_SHORTOUT_PRO", [110] = "WEAPON_GADGET_SURGE_PRO",
+	[111] = "WEAPON_GADGET_RAVAGE_CORE_PRO", [112] = "WEAPON_GADGET_REMOTE_HIJACK_PRO",
+	[113] = "WEAPON_GADGET_IFF_OVERRIDE_PRO", [121] = "WEAPON_GADGET_OVERDRIVE_PRO",
+	[122] = "WEAPON_GADGET_SMOKESCREEN_PRO", [123] = "WEAPON_GADGET_FORCED_MALFUNCTION_PRO",
+	[124] = "WEAPON_GADGET_ACTIVE_CAMO_PRO", [125] = "WEAPON_GADGET_UNSTOPPABLE_FORCE_PRO",
+	[126] = "WEAPON_GADGET_RAPID_STRIKE_PRO", [127] = "WEAPON_GADGET_CONCUSSIVE_WAVE_PRO",
+	[140] = "WEAPON_GADGET_FIREFLY_SWARM_PRO",
+}
+
+local function cpInstallCybercoreFilter()
+	if type(Engine) ~= "table" or type(Engine.GetTacticalMenuItems) ~= "function" or CP_TACTICAL_FILTER_INSTALLED == true then
+		return
+	end
+	local originalTactical = Engine.GetTacticalMenuItems
+	Engine.GetTacticalMenuItems = function(controller, slot, classNum, ...)
+		local item = originalTactical(controller, slot, classNum, ...)
+		if type(item) == "table" and type(item.name) == "string" and item.name ~= "" then
+			local okIdx, idx = pcall(Engine.GetItemIndexFromReference, item.name)
+			idx = okIdx and tonumber(idx) or nil
+			if idx ~= nil and idx >= 100 and idx <= 158 then
+				local isProIdx = (idx >= 107 and idx <= 113) or (idx >= 121 and idx <= 127) or (idx >= 135 and idx <= 141)
+				if isProIdx then
+					local okOwnP, ownedP = pcall(Engine.IsItemPurchased, controller, idx)
+					if not savedItemPurchased(idx) and not (okOwnP and ownedP == true) then
+						item.name = item.name:gsub("_pro$", "")
+						debugLog("cybercore divert pro->base name=" .. tostring(item.name))
+					end
+					return item
+				end
+				local proName = item.name .. "_pro"
+				local okPro, proIdx = pcall(Engine.GetItemIndexFromReference, proName)
+				proIdx = okPro and tonumber(proIdx) or nil
+				local proEngine = false
+				if proIdx ~= nil and proIdx > 0 then
+					local okEng, owned = pcall(Engine.IsItemPurchased, controller, proIdx)
+					proEngine = okEng and owned == true
+				end
+				debugLog("cybercore wheel name=" .. tostring(item.name) .. " idx=" .. tostring(idx) .. " label=" .. tostring(item.displayName)
+					.. " proIdx=" .. tostring(proIdx) .. " proSaved=" .. tostring(proIdx ~= nil and savedItemPurchased(proIdx))
+					.. " proEngine=" .. tostring(proEngine))
+				if proIdx ~= nil and proIdx > 0 and (proEngine or savedItemPurchased(proIdx)) then
+					item.enabled = true
+				elseif not CP_DEFAULT_CYBERCORE_IDS[idx] and not savedItemPurchased(idx) then
+					item.enabled = false
+				end
+			end
+		end
+		return item
+	end
+	CP_TACTICAL_FILTER_INSTALLED = true
+	debugLog("cybercore filter installed")
+end
+
+local function cpBuyCybercoreDirect(element, controller)
+	local model = nil
+	if element ~= nil and type(element.getModel) == "function" then
+		local okM, m = pcall(element.getModel, element)
+		model = okM and m or nil
+	end
+	local function value(name)
+		local child = model ~= nil and Engine.GetModel(model, name) or nil
+		if child == nil then
+			return nil
+		end
+		return tonumber(Engine.GetModelValue(child))
+	end
+	local base = value("baseItemIndex") or (element ~= nil and tonumber(element.baseItemIndex)) or nil
+	local upgrade = value("upgradeItemIndex") or (element ~= nil and tonumber(element.upgradeItemIndex)) or nil
+	local prereq = value("prereqItemIndex") or (element ~= nil and tonumber(element.prereqItemIndex)) or nil
+	if base == nil and upgrade == nil then
+		debugLog("cp direct buy no indexes")
+		return false
+	end
+	if base == nil then base = upgrade - 7 end
+	if upgrade == nil then upgrade = base + 7 end
+	if prereq ~= nil and prereq > 0 and not savedItemPurchased(prereq) and not CP_DEFAULT_CYBERCORE_IDS[prereq] then
+		debugLog("cp direct buy prereq locked prereq=" .. tostring(prereq))
+		return false
+	end
+	local target = nil
+	if not savedItemPurchased(base) then
+		target = base
+	elseif not savedItemPurchased(upgrade) then
+		target = upgrade
+	end
+	if target == nil then
+		debugLog("cp direct buy already owned base=" .. tostring(base) .. " upgrade=" .. tostring(upgrade))
+		return false
+	end
+	local okBuy, bought = pcall(Engine.PurchaseItem, controller, target)
+	debugLog("cp direct buy target=" .. tostring(target) .. " ok=" .. tostring(okBuy) .. " result=" .. tostring(bought))
+	if okBuy and bought == true then
+		return target
+	end
+	return nil
+end
+
+local function applyActionLogging()
+
+	if CP_MELEE_LOADOUT_APPLIED ~= true then
+		CP_MELEE_LOADOUT_APPLIED = true
+		pcall(cpApplyMeleeLoadout)
+	end
+
+	debugLog("cp action logging install try=" .. type(TryPurchaseCybercoreAbility) .. " wrapped=" .. tostring(CP_TRY_PURCHASE_FILL_WRAPPED))
 	if type(PurchaseItem) == "function" then
 		local original = PurchaseItem
 		PurchaseItem = function(...)
 			debugLog("purchase action")
 			return original(...)
 		end
+	end
+	if type(Engine) == "table" and type(Engine.EquipCybercore) == "function" and CP_EQUIP_LOGGED ~= true then
+		local originalEquip = Engine.EquipCybercore
+		Engine.EquipCybercore = function(controller, itemIndex, ...)
+			debugLog("cybercore equip controller=" .. tostring(controller) .. " item=" .. tostring(itemIndex))
+			pcall(CoD.OverlayUtility.ShowToast, "CPCybercoreEquip", "Cybercore selected", "Item " .. tostring(itemIndex), "uie_t7_mp_icon_header_gunsmith")
+			return originalEquip(controller, itemIndex, ...)
+		end
+		CP_EQUIP_LOGGED = true
+	end
+	if type(Engine) == "table" and type(Engine.PurchaseItem) == "function" and Engine.__cp_purchase_logged ~= true then
+		local originalEnginePurchase = Engine.PurchaseItem
+		Engine.PurchaseItem = function(controller, itemIndex, mode, ...)
+			debugLog("engine purchase item=" .. tostring(itemIndex) .. " mode=" .. tostring(mode))
+			return originalEnginePurchase(controller, itemIndex, mode, ...)
+		end
+		Engine.__cp_purchase_logged = true
 	end
 end
 
@@ -2274,7 +2422,6 @@ local function applySpendOverrides()
 		Engine.PurchaseItem = marker
 	elseif patchedEnginePurchaseItem == nil or Engine.PurchaseItem ~= patchedEnginePurchaseItem then
 		patchedEnginePurchaseItem = function(controller, itemIndex, ...)
-			consumePendingKits()
 			local index = tonumber(itemIndex)
 			debugLog("purchase call item=" .. tostring(itemIndex) .. " saved=" .. CustomMenus.getSavedKits() .. " args=" .. tostring(select("#", ...)))
 			if index ~= nil and savedItemPurchased(index) then
@@ -2282,9 +2429,10 @@ local function applySpendOverrides()
 				CP_PublishPurchasedItems(index)
 				return true
 			end
-			if index ~= nil and CustomMenus.getSavedKits() > 0 then
+			local cost = cpKitCost(index)
+			if index ~= nil and CustomMenus.getSavedKits() >= cost then
 				local savedBefore = CustomMenus.getSavedKits()
-				if CustomMenus.spendSavedKit(controller) then
+				if CustomMenus.spendSavedKit(controller, cost) then
 					if savePurchasedItem(index) then
 						CustomMenus.setControllerKitModels(controller or 0)
 						debugLog("purchase saved item=" .. tostring(itemIndex) .. " remaining=" .. CustomMenus.getSavedKits())
@@ -2312,7 +2460,6 @@ local function applySpendOverrides()
 			IsCACHaveTokens = tokenMarker
 		elseif patchedIsCACHaveTokens == nil or IsCACHaveTokens ~= patchedIsCACHaveTokens then
 			patchedIsCACHaveTokens = function(controller, ...)
-				consumePendingKits()
 				local saved = CustomMenus.getSavedKits()
 				debugLog("token gate call saved=" .. tostring(saved) .. " controller=" .. tostring(controller))
 				return saved > 0
@@ -2346,7 +2493,7 @@ function CustomMenus.setControllerKitModels(controller)
 	if type(CP_InstallAARRankHooks) == "function" then
 		pcall(CP_InstallAARRankHooks)
 	end
-	applyFormatOverride()
+	-- applyFormatOverride() disabled for stock-path test
 	applySpendOverrides()
 	pcall(ensureChallengeMedalsDatasource)
 	pcall(installChallengeAccoladesDatasource)
@@ -2355,8 +2502,6 @@ function CustomMenus.setControllerKitModels(controller)
 	if type(CP_InstallCPUsermapMissionSelect) == "function" then
 		pcall(CP_InstallCPUsermapMissionSelect)
 	end
-CP_InstallAccoladesMenuHook = installAccoladesMenuHook
-	consumePendingKits()
 	local kits = CustomMenus.getSavedKits()
 	local unlockModel = getControllerKitModel(controller, "unlockTokensCount")
 	if unlockModel ~= nil then
@@ -2431,7 +2576,7 @@ function CustomMenus.refreshAllControllers()
 end
 
 if ENABLE_PURCHASE_PATCHES then
-	applyFormatOverride()
+	-- applyFormatOverride() disabled for stock-path test
 	applySpendOverrides()
 	applyWeaponLevelOverrides()
 	applySharedOverrides()
@@ -2837,7 +2982,7 @@ pcall(CP_InstallChallengeCustomizationUnlocks)
 
 -- Publish challenge completion counts to the Leveling UI model so CSC can read
 -- them (persistence_ui::get_completed_challenge_count / get_challenge_total).
--- Medal flags for the physical medal entities (cp_test_medals_done). One "1"/"0"
+-- Medal flags for the physical medal entities. One "1"/"0"
 -- per isMedal == 1 challenge, in ascending id order. Accolades are excluded.
 -- Missing entries are treated as not unlocked by the GSC side.
 local function cpPublishMedalFlags()
@@ -2852,11 +2997,19 @@ local function cpPublishMedalFlags()
 	table.sort(ids)
 	local flags = {}
 	for i = 1, #ids do
-		flags[i] = cpIsChallengeDefComplete(defs[ids[i]]) and "1" or "0"
+		flags[i] = tostring(ids[i]) .. ":" .. (cpIsChallengeDefComplete(defs[ids[i]]) and "1" or "0")
 	end
 	local joined = table.concat(flags, ",")
-	local okSet = pcall(Engine.SetDvar, "cp_test_medals_done", joined)
-	debugLog("cp medal flags set=" .. tostring(okSet) .. " value=" .. joined)
+	debugLog("cp medal flags set value=" .. joined)
+	return joined
+end
+
+function CP_GetMedalFlags()
+	local ok, joined = pcall(cpPublishMedalFlags)
+	if ok and type(joined) == "string" then
+		return joined
+	end
+	return ""
 end
 
 function CP_PublishChallengeCompletion()
@@ -2970,7 +3123,14 @@ cpInstallChallengeUnlockText = function()
 		end
 		local ok, gate = pcall(cpChallengeGateForRef, ref)
 		if ok and type(gate) == "table" and gate.complete == false and type(gate.def) == "table" and gate.def.name ~= nil then
-			return "Complete the challenge ^3" .. tostring(gate.def.name) .. " ^7to unlock"
+			local challengeName = tostring(gate.def.name)
+			if Engine ~= nil and type(Engine.Localize) == "function" and string.match(challengeName, "^[A-Z0-9_]+$") then
+				local okL, localized = pcall(Engine.Localize, challengeName)
+				if okL and type(localized) == "string" and localized ~= "" then
+					challengeName = localized
+				end
+			end
+			return "Complete the challenge ^3" .. challengeName .. " ^7to unlock"
 		end
 		return nil
 	end
@@ -3014,9 +3174,16 @@ cpInstallChallengeUnlockText()
 CP_ChallengeNotifyQueue = CP_ChallengeNotifyQueue or {}
 
 function CP_PushChallengeNotification(challengeId, name, icon)
+	local displayName = tostring(name or "Challenge Complete")
+	if Engine ~= nil and type(Engine.Localize) == "function" and string.match(displayName, "^[A-Z0-9_]+$") then
+		local ok, localized = pcall(Engine.Localize, displayName)
+		if ok and type(localized) == "string" and localized ~= "" then
+			displayName = localized
+		end
+	end
 	local entry = {
 		id = tonumber(challengeId) or 0,
-		name = tostring(name or "Challenge Complete"),
+		name = displayName,
 		icon = tostring(icon or "uie_t7_hud_notficationhighlight")
 	}
 	table.insert(CP_ChallengeNotifyQueue, entry)
@@ -3056,20 +3223,9 @@ function CP_GrantChallengeReward(challengeId, previousCount, newCount)
 	end
 
 	local xpReward = tonumber(def.xp) or 0
-	if xpReward > 0 then
-		local currentXp = 0
-		if type(leveling.loadXp) == "function" then
-			local loaded = leveling.loadXp()
-			if type(loaded) == "number" then currentXp = loaded end
-		end
-		local nextXp = currentXp + xpReward
-		if type(leveling.saveXp) == "function" then
-			pcall(leveling.saveXp, nextXp)
-			if type(leveling.applyXp) == "function" then
-				pcall(leveling.applyXp, nextXp)
-			end
-			debugLog("challenge reward xp id=" .. tostring(id) .. " +" .. tostring(xpReward) .. " total=" .. tostring(nextXp))
-		end
+	if xpReward > 0 and type(leveling.addXp) == "function" then
+		pcall(leveling.addXp, xpReward)
+		debugLog("challenge reward xp id=" .. tostring(id) .. " +" .. tostring(xpReward))
 	end
 
 	local tokenReward = tonumber(def.tokens) or 0
@@ -4366,61 +4522,12 @@ pcall(installChallengeRewardHook)
 -- XP is stored in cp_test_leveling.txt (Lua/native), so we expose that XP and
 -- map it to a CP rank using the cp_rank table (via Leveling.getInfo).
 -- ---------------------------------------------------------------------------
-local function readLiveDvarXp()
-	if Engine == nil then
-		return nil
-	end
-	local best = nil
-	if type(Engine.DvarInt) == "function" then
-		local ok, value = pcall(Engine.DvarInt, nil, "cp_test_leveling_xp")
-		if ok then
-			local n = tonumber(value)
-			if n ~= nil and n >= 0 then
-				best = math.floor(n + 0.5)
-			end
-		end
-	end
-	if type(Engine.DvarString) == "function" then
-		local ok, value = pcall(Engine.DvarString, nil, "cp_test_leveling_xp")
-		if ok then
-			local n = tonumber(value)
-			if n ~= nil and n >= 0 then
-				n = math.floor(n + 0.5)
-				if best == nil or n > best then
-					best = n
-				end
-			end
-		end
-	end
-	return best
-end
-
--- Persist the live (mod) XP dvar before anything calls CampaignRank.LoadXP.
--- LoadXP republishes the saved file value over the dvar, which would otherwise
--- erase an award that only reached the runtime dvar before a mission transition.
-local function persistLiveDvarXp(reason)
-	local leveling = getLevelingModule()
-	if type(leveling) ~= "table" or type(leveling.reportXp) ~= "function" then
-		return nil
-	end
-	local dvarXp = readLiveDvarXp()
-	if dvarXp == nil or dvarXp <= 0 then
-		return dvarXp
-	end
-	pcall(leveling.reportXp, dvarXp, { skipWeaponXp = true })
-	return dvarXp
-end
-CP_PersistLiveXp = persistLiveDvarXp
-
 local function getModCampaignRankSnapshot()
 	local leveling = getLevelingModule()
 	if type(leveling) ~= "table" then
 		debugLog("frontend rank snapshot: Leveling module unavailable")
 		return nil
 	end
-
-	-- Capture any live award before LoadXP overwrites the dvar below.
-	persistLiveDvarXp("rank snapshot")
 
 	-- Ensure native save path is set (frontend context may load modules in odd order).
 	pcall(function()
@@ -4452,35 +4559,6 @@ local function getModCampaignRankSnapshot()
 		if ok and type(value) == "number" and value > xp then
 			xp = math.floor(value + 0.5)
 			xpSource = "CampaignRank.LoadXP"
-		end
-	end
-
-	-- If runtime dvar is ahead (missed save), prefer it.
-	if Engine ~= nil then
-		local dvarXp = nil
-		if type(Engine.DvarInt) == "function" then
-			local okI, iv = pcall(Engine.DvarInt, nil, "cp_test_leveling_xp")
-			if okI and tonumber(iv) ~= nil and tonumber(iv) >= 0 then
-				dvarXp = math.floor(tonumber(iv) + 0.5)
-			end
-		end
-		if type(Engine.DvarString) == "function" then
-			local okS, sv = pcall(Engine.DvarString, nil, "cp_test_leveling_xp")
-			if okS and tonumber(sv) ~= nil and tonumber(sv) >= 0 then
-				local n = math.floor(tonumber(sv) + 0.5)
-				if dvarXp == nil or n > dvarXp then
-					dvarXp = n
-				end
-			end
-		end
-		if dvarXp ~= nil and dvarXp > xp then
-			xp = dvarXp
-			xpSource = "dvar"
-			-- Persist immediately: mission-end awards can otherwise survive only in
-			-- the runtime dvar and disappear when the level transitions.
-			if type(leveling.reportXp) == "function" then
-				pcall(leveling.reportXp, dvarXp, { skipWeaponXp = true })
-			end
 		end
 	end
 
@@ -4772,8 +4850,12 @@ local aarCpHooked = false
 local aarWidgetHooked = false
 local aarMenuHooked = false
 local aarInstallAttempts = 0
+local CP_DISABLE_AAR_HOOKS = true
 
 local function installAARRankHooks()
+	if CP_DISABLE_AAR_HOOKS then
+		return false
+	end
 	if aarUtilityHooked and aarCpHooked and aarWidgetHooked and aarMenuHooked then
 		return true
 	end
@@ -5545,7 +5627,6 @@ local function cpMRVClickUsermap(mapId, controller)
 	if type(SendMenuResponseExpression) == "function" then
 		pcall(SendMenuResponseExpression, controller, "MissionRecordVaultMenu", mapId)
 	end
-	pcall(Engine.SetDvar, "ui_blocksaves", "1")
 	pcall(Engine.LockInput, controller, false)
 	if type(SendMenuResponse) == "function" then
 		pcall(SendMenuResponse, nil, "MissionRecordVaultMenu", "closed", controller)

@@ -63,7 +63,7 @@ function watch_loadout_cleanup()
 // purchase state (and persists it to savegame), so a mod purchase (native
 // state false) grants the rig unupgraded. Set the rig upgraded this spawn
 // when its "_pro" item is in the purchased-items list published by the Lua
-// side (cp_test_purchased_items). Only engine builtins are used
+// side (sent as cp_purchase_raw). Only engine builtins are used
 // (setcybercomrig / hascybercomrig): the stock script symbols are hashed in
 // this build and only resolve in CP missions, which breaks this script's
 // load in the frontend.
@@ -131,8 +131,12 @@ function fix_rigs()
 function owned_item_indexes()
 {
 	indexes = [];
-	raw = getdvarstring( "cp_test_purchased_items", "" );
-	if ( !isdefined( raw ) || raw == "" )
+	raw = "";
+	if ( isdefined( self ) && isplayer( self ) && isdefined( self.cp_purchase_raw ) )
+	{
+		raw = self.cp_purchase_raw;
+	}
+	if ( raw == "" )
 	{
 		return indexes;
 	}

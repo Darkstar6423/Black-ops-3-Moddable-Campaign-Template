@@ -19,6 +19,7 @@ rawfile,ui/leveling/leveling_hud.lua
 rawfile,ui/util/T7Overcharged.lua
 rawfile,ui/util/T7OverchargedUtil.lua
 rawfile,ui/uieditor/menus/spinner.lua
+rawfile,ui/uieditor/menus/cppurchasesync.lua
 rawfile,ui/uieditor/menus/hud/t7hud_cp_custom.lua
 rawfile,ui/uieditor/menus/cplevels/cpmissionselect.lua
 rawfile,ui/uieditor/widgets/AAR/CP/PerformanceTab/PerformanceTabWidgetCP.lua

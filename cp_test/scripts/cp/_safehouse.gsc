@@ -1726,7 +1726,6 @@ function private function_3361cf6a()
 		{
 			return;
 		}
-		SetDvar("ui_blocksaves", "0");
 	}
 	if(1)
 	{

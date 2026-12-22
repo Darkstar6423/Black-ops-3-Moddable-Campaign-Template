@@ -118,11 +118,6 @@ local function __FUNC_1002_(arg0)
 		PreLoadFunc(registerVal1, arg0)
 	end
 
-	Engine.SetDvar("scr_disableSetDStat", 0)
-	Engine.SetDvar("mods_DisableStats", 0)
-	Engine.SetDvar("scr_disableStatTracking", 0)
-
-
 	registerVal1.soundSet = "Special_widgets"
 	registerVal1:setOwner(arg0)
 	registerVal1:setLeftRight(true, true, 0.000000, 0.000000)

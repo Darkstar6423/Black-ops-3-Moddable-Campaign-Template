@@ -18,15 +18,12 @@ function __init__system__()
 		return;
 	}
 	SetDvar( "cp_test_custom_map", "" );
-	set_ready_dvars( 0, 0, 0, "" );
 	thread door_think();
 }
 
 // While a cp_ usermap is selected in the MRV list, the stock door trigger
 // (trig_start_level) is disabled and a usable replacement trigger in the same spot
-// marks each player ready. Ready state is published through dvars that the
-// leveling HUD polls: cp_test_ready_state (0 none, 1 waiting, 2 all ready),
-// cp_test_ready_count, cp_test_ready_total and cp_test_ready_map.
+// marks each player ready.
 function door_think()
 {
 	level flag::wait_till( "first_player_spawned" );
@@ -75,21 +72,12 @@ function door_think()
 	}
 }
 
-function set_ready_dvars( state, count, total, map_name )
-{
-	SetDvar( "cp_test_ready_state", state );
-	SetDvar( "cp_test_ready_count", count );
-	SetDvar( "cp_test_ready_total", total );
-	SetDvar( "cp_test_ready_map", map_name );
-}
-
 function clear_ready()
 {
 	foreach ( player in GetPlayers() )
 	{
 		player.cp_test_ready = false;
 	}
-	set_ready_dvars( 0, 0, GetPlayers().size, "" );
 }
 
 function door_listener()
@@ -130,15 +118,12 @@ function check_all_ready()
 	map_name = GetDvarString( "cp_test_custom_map" );
 	if ( map_name == "" )
 	{
-		set_ready_dvars( 0, 0, players.size, "" );
 		return;
 	}
 	if ( ready < players.size )
 	{
-		set_ready_dvars( 1, ready, players.size, map_name );
 		return;
 	}
-	set_ready_dvars( 2, ready, players.size, map_name );
 	if ( IsDefined( level.cp_test_launching ) && level.cp_test_launching )
 	{
 		return;

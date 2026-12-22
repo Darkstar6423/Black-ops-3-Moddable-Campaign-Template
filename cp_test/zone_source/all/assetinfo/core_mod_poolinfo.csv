@@ -46,7 +46,7 @@ player_character,8,0
 aitype,96,0
 character,150,0
 xmodelalias,48,0
-rawfile,5000,13
+rawfile,5000,14
 stringtable,200,3
 structuredtable,96,0
 leaderboarddef,256,0

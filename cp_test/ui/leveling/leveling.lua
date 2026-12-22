@@ -115,7 +115,6 @@ local state = {
 	challengeCounts = {},
 	challengesLoaded = false,
 	lastKillCounter = nil,
-	lastChallengeCounter = nil,
 	lastWeaponItem = nil,
 	applying = false,
 	attached = false,
@@ -382,22 +381,6 @@ local function parseWeaponKillsPayload(payload)
 	return map
 end
 
-local function getLegacyWeaponXpFallback()
-	if Engine ~= nil and type(Engine.DvarString) == "function" then
-		local ok, raw = pcall(Engine.DvarString, nil, "cp_test_leveling_weaponxp")
-		if ok and type(raw) == "string" and raw ~= "" and not string.find(raw, ":", 1, true) then
-			return clampWeaponXp(raw)
-		end
-	end
-	if Engine ~= nil and type(Engine.DvarInt) == "function" then
-		local ok, value = pcall(Engine.DvarInt, nil, "cp_test_leveling_weaponxp")
-		if ok and type(value) == "number" and value >= 0 then
-			return clampWeaponXp(value)
-		end
-	end
-	return nil
-end
-
 function Leveling.loadWeaponXpTable(force)
 	if state.weaponXpLoaded and not force then
 		return state.weaponXpByItem
@@ -408,12 +391,6 @@ function Leveling.loadWeaponXpTable(force)
 		local ok, value = pcall(campaignRank.LoadWeaponXP)
 		if ok then
 			map = parseWeaponXpPayload(value)
-		end
-	end
-	if next(map) == nil then
-		local legacy = getLegacyWeaponXpFallback()
-		if legacy ~= nil then
-			map[-1] = legacy
 		end
 	end
 	state.weaponXpByItem = map
@@ -827,6 +804,22 @@ local function onXpModelUpdated(modelRef)
 							local wv = tonumber(Engine.GetModelValue(wm))
 							if wv ~= nil then wv = math.floor(wv + 0.5); if wv >= 0 then weaponItem = wv end end
 						end
+						if weaponItem == nil then
+							local nameModel = Engine.GetModel(model, "weaponName")
+							if nameModel ~= nil then
+								local okN, nm = pcall(Engine.GetModelValue, nameModel)
+								if okN and type(nm) == "string" and nm ~= "" then
+									local okI, idx = pcall(Engine.TableLookup, nil, "gamedata/stats/cp/cp_statstable.csv", 4, nm, 0)
+									idx = okI and tonumber(idx) or nil
+									if idx ~= nil and idx > 0 then weaponItem = idx end
+									debugLog("kill weaponName=" .. tostring(nm) .. " idx=" .. tostring(idx))
+								else
+									debugLog("kill weaponName value=" .. tostring(okN) .. " " .. tostring(nm))
+								end
+							else
+								debugLog("kill weaponName model missing")
+							end
+						end
 						if weaponItem ~= nil then
 							for _ = 1, delta do Leveling.addWeaponKill(weaponItem) end
 							debugLog("kill poll +" .. tostring(delta) .. " weapon=" .. tostring(weaponItem) .. " kills=" .. tostring(Leveling.getWeaponKills(weaponItem)))
@@ -927,38 +920,6 @@ function Leveling.getInfo(value)
 	}
 end
 
-local function readDvarXp()
-	if Engine == nil then
-		return nil
-	end
-	local best = nil
-	if type(Engine.DvarInt) == "function" then
-		local ok, value = pcall(Engine.DvarInt, nil, "cp_test_leveling_xp")
-		if ok then
-			local number = tonumber(value)
-			if number ~= nil and number >= 0 then
-				best = math.floor(number)
-			end
-		end
-	end
-	if type(Engine.DvarString) == "function" then
-		local ok, value = pcall(Engine.DvarString, nil, "cp_test_leveling_xp")
-		if ok then
-			local number = tonumber(value)
-			if number ~= nil and number >= 0 then
-				local n = math.floor(number)
-				if best == nil or n > best then
-					best = n
-				end
-			end
-		end
-	end
-	if best == nil then
-		return nil
-	end
-	return clampXp(best)
-end
-
 function Leveling.loadXp(path)
 	local campaignRank = CampaignRank
 	if campaignRank == nil or type(campaignRank.LoadXP) ~= "function" then
@@ -1039,29 +1000,11 @@ function Leveling.attachPersistence(element)
 	if currentXp < 0 then
 		currentXp = 0
 	end
-	-- Read the live dvar BEFORE LoadXP: native LoadXP republishes the saved file
-	-- value into the dvar, which would erase any award that only reached the live
-	-- dvar before a level transition.
-	local dvarXp = readDvarXp()
 	local fileXp = Leveling.loadXp()
-
-	-- If the runtime dvar is ahead of the saved file (missed mission-end save),
-	-- adopt it and persist it back to the save file.
-	if dvarXp ~= nil and (fileXp == nil or dvarXp > fileXp) then
-		local okSave, saved = pcall(Leveling.saveXp, dvarXp)
-		local savedOk = (okSave and saved == true)
-		debugLog("attach dvar xp ahead dvar=" .. tostring(dvarXp) .. " file=" .. tostring(fileXp) .. " saved=" .. tostring(savedOk))
-		if savedOk then
-			fileXp = dvarXp
-		end
-	end
 
 	local baselineXp = fileXp
 	if baselineXp == nil then
 		baselineXp = currentXp
-	end
-	if dvarXp ~= nil and dvarXp > baselineXp then
-		baselineXp = dvarXp
 	end
 
 	if currentXp <= 0 and baselineXp ~= nil then
@@ -1071,7 +1014,7 @@ function Leveling.attachPersistence(element)
 	Leveling.loadWeaponKillsTable(true)
 	Leveling.loadChallengeTable(true)
 	refreshWeaponOverrides()
-	debugLog("attach hasCurrent=" .. tostring(hasCurrent) .. " current=" .. toInteger(currentValue, 0) .. " file=" .. tostring(fileXp) .. " dvar=" .. tostring(dvarXp) .. " baseline=" .. tostring(baselineXp))
+	debugLog("attach hasCurrent=" .. tostring(hasCurrent) .. " current=" .. toInteger(currentValue, 0) .. " file=" .. tostring(fileXp) .. " baseline=" .. tostring(baselineXp))
 	-- Baseline the "already saved" value from the file, not the live model: the model can
 	-- transiently reset to 0 at spawn before the server resends the saved XP.
 	state.persistedXp = fileXp ~= nil and fileXp or (baselineXp or currentXp)
@@ -1093,6 +1036,24 @@ function Leveling.attachPersistence(element)
 			if ok2 and value ~= nil then
 				value = toInteger(value, -1)
 				if value >= 0 then state.lastWeaponItem = value end
+			end
+		end)
+	end
+
+	local weaponNameModel = Engine.GetModel(model, "weaponName")
+	if weaponNameModel == nil and type(Engine.CreateModel) == "function" then
+		local okNameModel, created = pcall(Engine.CreateModel, model, "weaponName")
+		if okNameModel then weaponNameModel = created end
+	end
+	if weaponNameModel ~= nil and weaponModel ~= nil then
+		pcall(element.subscribeToModel, element, weaponNameModel, function(nm)
+			local okName, weaponName = pcall(Engine.GetModelValue, nm)
+			if okName and type(weaponName) == "string" and weaponName ~= "" then
+				local okIdx, idx = pcall(Engine.TableLookup, nil, "gamedata/stats/cp/cp_statstable.csv", 4, weaponName, 0)
+				idx = okIdx and tonumber(idx) or nil
+				if idx ~= nil and idx > 0 then
+					pcall(Engine.SetModelValue, weaponModel, idx)
+				end
 			end
 		end)
 	end
@@ -1120,24 +1081,7 @@ function Leveling.attachPersistence(element)
 					if value <= state.lastKillCounter then state.lastKillCounter = value return end
 					local delta = value - state.lastKillCounter
 					state.lastKillCounter = value
-					local weaponItem = nil
-					local wm = weaponModel or Engine.GetModel(model, "weaponItemIndex")
-					if wm ~= nil then
-						local wv = tonumber(Engine.GetModelValue(wm))
-						if wv ~= nil then wv = math.floor(wv + 0.5); if wv >= 0 then weaponItem = wv end end
-					end
-					if weaponItem ~= nil then
-						for _ = 1, delta do Leveling.addWeaponKill(weaponItem) end
-						debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(weaponItem) .. " kills=" .. tostring(Leveling.getWeaponKills(weaponItem)))
-					else
-						local wi = state.lastWeaponItem
-						if wi ~= nil then
-							for _ = 1, delta do Leveling.addWeaponKill(wi) end
-							debugLog("kill +" .. tostring(delta) .. " weapon=" .. tostring(wi) .. " kills=" .. tostring(Leveling.getWeaponKills(wi)) .. " src=last")
-						else
-							debugLog("kill +" .. tostring(delta) .. " weapon=nil")
-						end
-					end
+					debugLog("kill +" .. tostring(delta) .. " (weapon kills via notify)")
 				end)
 				if not ok2 then debugLog("kill cb err=" .. tostring(err2)) end
 			end
@@ -1149,58 +1093,7 @@ function Leveling.attachPersistence(element)
 		end
 	end)
 
-	local challengeOk = false
-	pcall(function()
-		local challengeCounterModel = Engine.GetModel(model, "challengeCounter")
-		if challengeCounterModel == nil and type(Engine.CreateModel) == "function" then
-			local okC, created = pcall(Engine.CreateModel, model, "challengeCounter")
-			if okC then challengeCounterModel = created end
-		end
-		local challengeIdModel = Engine.GetModel(model, "challengeId")
-		if challengeIdModel == nil and type(Engine.CreateModel) == "function" then
-			local okC, created = pcall(Engine.CreateModel, model, "challengeId")
-			if okC then challengeIdModel = created end
-		end
-		if challengeCounterModel ~= nil then
-			local currentCount = tonumber(Engine.GetModelValue(challengeCounterModel))
-			if currentCount == nil and type(Engine.SetModelValue) == "function" then
-				pcall(Engine.SetModelValue, challengeCounterModel, 0)
-				currentCount = 0
-			end
-			state.lastChallengeCounter = currentCount and math.floor(currentCount + 0.5) or 0
-			local function onChallengeCounterUpdated()
-				local ok2, err2 = pcall(function()
-					local value = tonumber(Engine.GetModelValue(challengeCounterModel))
-					if value == nil then return end
-					value = math.floor(value + 0.5)
-					if state.lastChallengeCounter == nil then state.lastChallengeCounter = value return end
-					if value <= state.lastChallengeCounter then state.lastChallengeCounter = value return end
-					local delta = value - state.lastChallengeCounter
-					state.lastChallengeCounter = value
-					local challengeId = 0
-					if challengeIdModel ~= nil then
-						local okId, rawId = pcall(Engine.GetModelValue, challengeIdModel)
-						if okId and rawId ~= nil then
-							challengeId = toInteger(rawId, 0)
-						end
-					end
-					if challengeId > 0 then
-						local newCount = Leveling.addChallengeProgress(challengeId, delta)
-						debugLog("challenge +" .. tostring(delta) .. " id=" .. tostring(challengeId) .. " count=" .. tostring(newCount))
-					else
-						debugLog("challenge +" .. tostring(delta) .. " id missing")
-					end
-				end)
-				if not ok2 then debugLog("challenge cb err=" .. tostring(err2)) end
-			end
-			local subOk = pcall(element.subscribeToModel, element, challengeCounterModel, onChallengeCounterUpdated)
-			debugLog("challenge sub value=" .. tostring(state.lastChallengeCounter) .. " subOk=" .. tostring(subOk))
-			challengeOk = subOk and true or false
-		else
-			debugLog("challenge model missing")
-		end
-	end)
-	debugLog("attach subscribed=" .. tostring(subscribed) .. " killSub=" .. tostring(killOk) .. " challengeSub=" .. tostring(challengeOk))
+	debugLog("attach subscribed=" .. tostring(subscribed) .. " killSub=" .. tostring(killOk))
 	state.attached = subscribed
 	return subscribed
 end
@@ -1265,6 +1158,7 @@ function Leveling.reportXp(value, opts)
 	-- treating the whole jump as weapon XP (campaign completion bonuses are not
 	-- earned with the equipped weapon).
 	local skipWeaponXp = type(opts) == "table" and opts.skipWeaponXp == true
+	local notifiedWeapon = type(opts) == "table" and opts.weaponItem or nil
 	local current = clampXp(value)
 	pcall(noteLevelForTokens, current)
 	if state.persistedXp ~= nil and current < state.persistedXp then
@@ -1314,10 +1208,10 @@ function Leveling.reportXp(value, opts)
 
 	if gain > 0 and not skipWeaponXp then
 		if state.weaponAwardArmed then
-			local weaponItem = nil
+			local weaponItem = notifiedWeapon
 			pcall(function()
 				local model = Leveling.getModel()
-				if model ~= nil then
+				if weaponItem == nil and model ~= nil then
 					local okModel, weaponModel = pcall(Engine.GetModel, model, "weaponItemIndex")
 					if okModel and weaponModel ~= nil then
 						local okValue, weaponValue = pcall(Engine.GetModelValue, weaponModel)
@@ -1365,6 +1259,27 @@ function Leveling.getLastXp()
 		return state.lastServerXp
 	end
 	return state.persistedXp or 0
+end
+
+function Leveling.setWeaponItemIndex(itemIndex)
+	local model = Leveling.getModel()
+	if model == nil then
+		return
+	end
+	local wm = Engine.GetModel(model, "weaponItemIndex")
+	if wm ~= nil then
+		Engine.SetModelValue(wm, itemIndex)
+	end
+end
+
+function Leveling.addXp(amount, weaponItem)
+	local gain = tonumber(amount)
+	if gain == nil or gain <= 0 then
+		return
+	end
+	local newXp = clampXp(Leveling.getLastXp() + gain)
+	Leveling.reportXp(newXp, { weaponItem = weaponItem })
+	Leveling.applyXp(newXp)
 end
 
 Leveling.init = Leveling.attachPersistence

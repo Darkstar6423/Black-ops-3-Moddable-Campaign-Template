@@ -7,20 +7,21 @@
 
 #namespace persistence;
 
+#precache( "eventstring", "cp_xp_notify" );
+#precache( "eventstring", "cp_challenge_notify" );
+#precache( "eventstring", "cp_collectible_notify" );
+
 REGISTER_SYSTEM_EX( "persistence", &__init__, &__init__system__, undefined )
 
 function __init__()
 {
 	// XP uses per-player dvars + 1-bit counter signal (same pattern as kills/challenges).
-	// cp_test_xp_p1..p4 = xp amount (delta for awards, total for sync)
-	// cp_test_xp_w1..p4 = weapon item index for delta awards, -1 = no weapon, -100 = absolute-total sync
-	clientfield::register( "toplayer", "levelingxp", 1, 1, "counter" );
-	clientfield::register( "toplayer", "levelingweapon", 1, 12, "int" );
+	// cp_test_xp_p1..p4 = xp increase (delta only)
+	// cp_test_xp_w1..p4 = weapon item index for the increase, -1 = no weapon
 	// Per-player dvars carry IDs/amounts; 1-bit counters are just increment signals.
 	// cp_test_challenge_p1..p4 = packed challenge payload (seq/id/amount)
 	// cp_test_kill_p1..p4 = kill amount
-	clientfield::register( "toplayer", "ChallengeInc", 1, 1, "counter" );
-	clientfield::register( "toplayer", "levelingkill", 1, 1, "counter" );
+	clientfield::register( "toplayer", "levelingamount", 1, 1, "counter" );
 	callback::on_start_gametype( &on_start_gametype );
 	callback::on_connect( &on_player_connect );
 	callback::on_spawned( &on_player_spawned );
@@ -51,17 +52,18 @@ function on_start_gametype()
 
 function on_player_connect()
 {
+
 	if ( !isdefined( self ) || !isplayer( self ) )
 	{
 		return;
 	}
 	self.levelinggranted = 0;
+
+	self thread cp_purchase_listener();
 	self.pers["rankxp"] = 0;
 	self.pers["rank"] = 0;
 	ensure_rank_curve();
 	self thread bootstrap_saved_xp();
-	self thread xp_keepalive_sync();
-	self thread cp_medals_loop();
 }
 
 function bootstrap_saved_xp()
@@ -77,7 +79,7 @@ function bootstrap_saved_xp()
 	// boundary because it was never written to cp_test_leveling.txt.
 	while ( isdefined( self ) && isplayer( self ) )
 	{
-		savedXp = get_native_saved_xp();
+		savedXp = get_xp();
 		if ( isdefined( savedXp ) && savedXp >= 0 )
 		{
 			curXp = 0;
@@ -118,25 +120,6 @@ function bootstrap_saved_xp()
 	}
 }
 
-function xp_keepalive_sync()
-{
-	self endon( "disconnect" );
-
-	wait 5;
-	while ( isdefined( self ) && isplayer( self ) )
-	{
-		// Periodic authoritative sync keeps Lua/native save path aligned even if a
-		// mission-end delta was missed or a save attempt happened too early.
-		xp = get_xp();
-		if ( isdefined( xp ) && xp > 0 )
-		{
-			publish_native_xp( xp );
-			self notify_xp_total( xp );
-		}
-		wait 10;
-	}
-}
-
 function on_actor_killed( params )
 {
 		if ( !sessionmodeiscampaigngame() )
@@ -166,15 +149,17 @@ function on_actor_killed( params )
 		}
 	attacker thread award_challenge( 10 );
 	attacker award_kill( weapon );
-	attacker award_xp( amount, weapon );
 }
 
 
 function cp_medals_loop()
 {
 	self endon( "disconnect" );
+	if ( !isdefined( level.script ) || !isSubStr( level.script, "_sh_" ) )
+	{
+		return;
+	}
 	n_player = self GetEntityNumber();
-	while ( true )
 	{
 		ents = GetEntArray( "medals", "script_noteworthy" );
 		bunk = [];
@@ -185,24 +170,32 @@ function cp_medals_loop()
 				bunk[bunk.size] = ents[i];
 			}
 		}
-		flags = StrTok( getdvarstring( "cp_test_medals_done", "" ), "," );
-		decos = self GetDecorations();
+		medalRaw = "";
+		if ( isdefined( self.cp_medals_raw ) )
+		{
+			medalRaw = self.cp_medals_raw;
+		}
+		flags = StrTok( medalRaw, "," );
 		for ( i = 0; i < bunk.size; i++ )
 		{
-			if ( isdefined( flags[i] ) && flags[i] == "1" )
+			if ( isdefined( flags[i] ) )
 			{
-				if ( isdefined( decos[i] ) && isdefined( decos[i].model ) )
+				parts = StrTok( flags[i], ":" );
+				id = int( parts[0] );
+				suffix = "" + id;
+				if ( id < 10 )
 				{
-					bunk[i] SetModel( decos[i].model );
+					suffix = "0" + id;
 				}
-				bunk[i] show();
+				if ( isdefined( parts[1] ) && parts[1] == "1" )
+				{
+					bunk[i] SetModel( "p7_medal_achievements_safehouse_" + suffix );
+					bunk[i] show();
+					continue;
+				}
 			}
-			else
-			{
-				bunk[i] Hide();
-			}
+			bunk[i] Hide();
 		}
-		wait( 1 );
 	}
 }
 
@@ -213,6 +206,10 @@ function on_player_spawned()
 		return;
 	}
 	self sync_client();
+
+	self thread cp_purchase_listener();
+	self thread cp_reapply_on_loadout_change();
+	self thread cp_request_purchase_sync();
 	self thread give_purchased_cybercores();
 	self thread watch_loadout_changes();
 	self thread collectible_sync_loop();
@@ -255,29 +252,15 @@ function watch_loadout_cleanup()
 }
 
 
-function get_native_saved_xp()
-{
-	// Native publishes the saved XP here. Depending on how the dvar was first
-	// created it can be typed as a string or as an int, so try both.
-	raw = getdvarstring( "cp_test_leveling_xp", "" );
-	if ( isdefined( raw ) && raw != "" )
-	{
-		return int( raw );
-	}
-	return getdvarint( "cp_test_leveling_xp", -1 );
-}
-
 function get_xp()
 {
-	// The native/mod save (published into the dvar) is authoritative. Do not take
-	// max(pers, dvar): the stock campaign rank system also writes pers["rankxp"]
-	// via AddRankXPValue for mission completion/accolades. Adopting that value
-	// credited stock XP during the mission and then lost it at the AAR boundary
-	// because it was never written to cp_test_leveling.txt.
-	nativeXp = get_native_saved_xp();
-	if ( isdefined( nativeXp ) && nativeXp >= 0 )
+	// The saved XP comes from the owning client (cp_xp_override, sent through the
+	// purchase sync). Until it arrives, pers["rankxp"] is the only value. The
+	// bootstrap loop keeps pers equal to this value, which also clamps the stock
+	// AddRankXPValue writes out of the mission total.
+	if ( isdefined( self ) && isplayer( self ) && isdefined( self.cp_xp_override ) )
 	{
-		return nativeXp;
+		return self.cp_xp_override;
 	}
 	xp = 0;
 	if ( isdefined( self ) && isdefined( self.pers["rankxp"] ) )
@@ -303,9 +286,10 @@ function save_saved_xp( value )
 		return;
 	}
 	self.pers["rankxp"] = value;
-	// Publish immediately: get_xp() trusts the dvar, so a mod award must reach the
-	// dvar in the same step or the following get_info() would read the old total.
-	publish_native_xp( value );
+	if ( isdefined( self.cp_xp_override ) )
+	{
+		self.cp_xp_override = value;
+	}
 	rankid = get_info().levelnum - 1;
 	if ( rankid < 0 )
 	{
@@ -523,35 +507,6 @@ function sync_native_rank( info )
 	//iprintln( "[cp_test native rank synced rankid=" + rankid + "] [level=" + info.levelnum + "] [xp=" + info.xp + "]" );
 }
 
-function publish_native_xp( value )
-{
-	val = int( value );
-	if ( !isdefined( val ) || val < 0 )
-	{
-		val = 0;
-	}
-
-	// Never regress the dvar. If it's already higher than the value we're saving/publishing,
-	// leave it alone (protects against stale/native/startup overwrites).
-	current = get_native_saved_xp();
-	if ( isdefined( current ) && current > val )
-	{
-		return;
-	}
-
-	// cp_test_leveling_xp is created by the native bridge. Preserve its type so
-	// setdvar cannot fail on a type mismatch.
-	raw = getdvarstring( "cp_test_leveling_xp", "" );
-	if ( isdefined( raw ) && raw != "" )
-	{
-		setdvar( "cp_test_leveling_xp", "" + val );
-	}
-	else
-	{
-		setdvar( "cp_test_leveling_xp", val );
-	}
-}
-
 // The UI derives every display value from XP, so it needs the real campaign rank
 // thresholds. Publish them once as:
 //   minXP(rank 0), minXP(rank 1), ..., minXP(last rank), maxXP(last rank)
@@ -608,42 +563,10 @@ function sync_client()
 		rankid = 0;
 	}
 	self.pers["rank"] = rankid;
-	self notify_xp_total( info.xp );
 	sync_native_rank( info );
-	// Mirror the live value into the dvar so the UI can recover it even if the
-	// clientfield update is missed.
-	publish_native_xp( info.xp );
 	//iprintln( "cp_test published xp=" + info.xp );
 	// Publish the rank thresholds after XP so a dvar problem cannot block delivery.
 	ensure_rank_curve();
-}
-
-function notify_xp_total( xpValue )
-{
-	if ( !isdefined( self ) || !isplayer( self ) )
-	{
-		return;
-	}
-	slot = self getentitynumber() + 1;
-	if ( slot < 1 )
-	{
-		slot = 1;
-	}
-	if ( slot > 4 )
-	{
-		slot = 4;
-	}
-
-	val = int( xpValue );
-	if ( !isdefined( val ) || val < 0 )
-	{
-		val = 0;
-	}
-
-	// Absolute-total sync marker (used on spawn/load/resync). Client treats w == -100 as "set total".
-	setdvar( "cp_test_xp_p" + slot, val );
-	setdvar( "cp_test_xp_w" + slot, -100 );
-	self clientfield::increment_to_player( "levelingxp" );
 }
 
 function award_kill( weapon )
@@ -657,11 +580,8 @@ function award_kill( weapon )
 	if ( isdefined( weapon ) )
 	{
 		itemIndex = getbaseweaponitemindex( weapon );
-		if ( isdefined( itemIndex ) && itemIndex >= 0 )
-		{
-			self clientfield::set_to_player( "levelingweapon", itemIndex + 1 );
-		}
 	}
+	self.levelingKillWeapon = itemIndex + 1;
 
 	self queue_kill_increment();
 	//iprintln( "cp_test kill weapon=" + itemIndex );
@@ -696,9 +616,9 @@ function flush_kill_increment()
 	while ( isdefined( self ) && isdefined( self.levelingKillQueue ) && self.levelingKillQueue > 0 )
 	{
 		amount = self.levelingKillQueue;
-		if ( amount > 15 )
+		if ( amount > 7 )
 		{
-			amount = 15;
+			amount = 7;
 		}
 		self.levelingKillQueue -= amount;
 
@@ -711,9 +631,8 @@ function flush_kill_increment()
 		{
 			slot = 4;
 		}
-		// Per-player dvar carries the batched amount (client reads this on increment).
-		setdvar( "cp_test_kill_p" + slot, amount );
-		self clientfield::increment_to_player( "levelingkill" );
+		self send_challenge_info( true, 1, amount );
+		self send_xp_increment( amount );
 
 		if ( isdefined( self.levelingKillQueue ) && self.levelingKillQueue > 0 )
 		{
@@ -791,6 +710,19 @@ function queue_challenge_increment( challengeId )
 	self thread flush_challenge_increment();
 }
 
+function send_challenge_info( isEvent, id, amount )
+{
+	if ( !isdefined( self ) || !isplayer( self ) )
+	{
+		return;
+	}
+	if ( isEvent )
+	{
+		return;
+	}
+	self LUINotifyEvent( &"cp_challenge_notify", 2, id, amount );
+}
+
 function flush_challenge_increment()
 {
 	self endon( "disconnect" );
@@ -823,35 +755,12 @@ function flush_challenge_increment()
 
 		id = int( entry.id );
 		amount = entry.count;
-		if ( amount > 15 )
+		if ( amount > 7 )
 		{
-			amount = 15;
+			amount = 7;
 		}
 
-		seq = 0;
-		if ( isdefined( self.levelingChallengeSeq ) )
-		{
-			seq = self.levelingChallengeSeq;
-		}
-		seq++;
-		if ( seq > 999 )
-		{
-			seq = 1;
-		}
-		self.levelingChallengeSeq = seq;
-
-		// Pack into one per-player dvar (p1..p4): seq*100000 + id*100 + amount
-		// Keeps the requested 4-dvar scheme and gives CSC a sequence to dedupe.
-		packed = (seq * 100000) + (id * 100) + amount;
-		setdvar( "cp_test_challenge_p" + slot, packed );
-
-		// Give the dvar a moment to replicate before the 1-bit counter signal.
-		wait 0.1;
-		if ( !isdefined( self ) )
-		{
-			return;
-		}
-		self clientfield::increment_to_player( "ChallengeInc" );
+		self send_challenge_info( false, id, amount );
 
 		entry.count -= amount;
 		if ( entry.count <= 0 )
@@ -888,7 +797,6 @@ function award_xp( amount, weapon )
 		if ( isdefined( itemIndex ) && itemIndex >= 0 )
 		{
 			weaponItem = itemIndex;
-			self clientfield::set_to_player( "levelingweapon", itemIndex + 1 );
 		}
 	}
 
@@ -910,151 +818,146 @@ function award_xp( amount, weapon )
 		return;
 	}
 
-	// Save authoritative total on server, then signal client.
-	self queue_xp_increment( delta, weaponItem );
-
 	xp = oldxp + delta;
 	save_saved_xp( xp );
 	newinfo = get_info();
 	sync_native_rank( newinfo );
-	publish_native_xp( newinfo.xp );
 	ensure_rank_curve();
 
-	// Immediate authoritative total signal (in addition to queued/batched signal).
-	// This reduces mission-transition loss when the level ends right after an award.
-	self notify_xp_total( xp );
-	self thread schedule_xp_resync();
 }
 
-function schedule_xp_resync()
+function send_xp_increment( amount )
 {
-	self notify( "leveling_xp_resync" );
-	self endon( "leveling_xp_resync" );
-	self endon( "disconnect" );
-
-	// Wait for queued delta signals to flush, then send one authoritative total.
-	// This heals missed deltas and gives Lua a final absolute value to persist.
-	wait 0.25;
-	for ( i = 0; i < 20; i++ )
+	if ( !isdefined( self ) || !isplayer( self ) )
 	{
-		if ( !( isdefined( self ) && isdefined( self.levelingXpFlush ) && self.levelingXpFlush ) )
+		return;
+	}
+	self clientfield::increment_to_player( "levelingamount" );
+	weaponValue = 0;
+	if ( isdefined( self.levelingKillWeapon ) && self.levelingKillWeapon > 0 )
+	{
+		weaponValue = self.levelingKillWeapon;
+	}
+	xp = 100;
+	self LUINotifyEvent( &"cp_xp_notify", 3, weaponValue, amount, xp );
+}
+
+
+function cp_purchase_listener()
+{
+	self endon( "disconnect" );
+	if ( isdefined( self.cp_purchase_listening ) && self.cp_purchase_listening )
+	{
+		return;
+	}
+	self.cp_purchase_listening = 1;
+	for ( ;; )
+	{
+		self waittill( "menuresponse", str_menu, response );
+		if ( str_menu != "FullscreenMovie" || !isdefined( response ) )
 		{
-			if ( !( isdefined( self ) && isdefined( self.levelingXpQueue ) && self.levelingXpQueue > 0 ) )
+			continue;
+		}
+		if ( getsubstr( response, 0, 3 ) == "mdl" )
+		{
+			self.cp_medals_raw = getsubstr( response, 3 );
+			self thread cp_medals_loop();
+		}
+		if ( getsubstr( response, 0, 3 ) == "col" )
+		{
+			self.cp_collectibles_raw = getsubstr( response, 3 );
+		}
+		if ( getsubstr( response, 0, 2 ) == "xp" )
+		{
+			//iprintln( "CP DEBUG xp response [" + response + "]" );
+		}
+		if ( getsubstr( response, 0, 2 ) == "xp" && response.size > 2 )
+		{
+			self.cp_xp_sent = int( getsubstr( response, 2 ) );
+			self thread cp_apply_sent_xp();
+		}
+		if ( getsubstr( response, 0, 4 ) == "part" )
+		{
+			idx = int( getsubstr( response, 4, 5 ) );
+			total = int( getsubstr( response, 5, 6 ) );
+			if ( idx == 1 )
 			{
-				break;
+				self.cp_purchase_parts = [];
+			}
+			self.cp_purchase_parts[ idx ] = getsubstr( response, 6 );
+			if ( idx == total )
+			{
+				raw = "";
+				complete = 1;
+				for ( i = 1; i <= total; i++ )
+				{
+					if ( !isdefined( self.cp_purchase_parts[ i ] ) )
+					{
+						complete = 0;
+						break;
+					}
+					raw = raw + self.cp_purchase_parts[ i ];
+				}
+				if ( complete )
+				{
+					self.cp_purchase_raw = raw;
+					//self iPrintLn( "cp parts " + total + " len " + raw.size );
+					self thread give_purchased_cybercores();
+				}
 			}
 		}
-		wait 0.05;
 	}
-
-	if ( !isdefined( self ) || !isplayer( self ) )
-	{
-		return;
-	}
-
-	self notify_xp_total( get_xp() );
-
-	// Second pass for late/end-of-mission bursts.
-	wait 1.0;
-	if ( !isdefined( self ) || !isplayer( self ) )
-	{
-		return;
-	}
-	while ( isdefined( self ) && isdefined( self.levelingXpFlush ) && self.levelingXpFlush )
-	{
-		wait 0.05;
-	}
-	self notify_xp_total( get_xp() );
 }
 
-function queue_xp_increment( amount, weaponItemIndex )
-{
-	if ( !isdefined( self ) || !isplayer( self ) )
-	{
-		return;
-	}
-	delta = int( amount );
-	if ( !isdefined( delta ) || delta <= 0 )
-	{
-		return;
-	}
-
-	if ( !isdefined( self.levelingXpQueue ) )
-	{
-		self.levelingXpQueue = 0;
-	}
-	if ( !isdefined( self.levelingXpQueueWeapon ) )
-	{
-		self.levelingXpQueueWeapon = -1;
-	}
-
-	self.levelingXpQueue += delta;
-	if ( isdefined( weaponItemIndex ) && weaponItemIndex >= 0 )
-	{
-		self.levelingXpQueueWeapon = int( weaponItemIndex );
-	}
-
-	if ( isdefined( self.levelingXpFlush ) && self.levelingXpFlush )
-	{
-		return;
-	}
-	self.levelingXpFlush = 1;
-	self thread flush_xp_increment();
-}
-
-function flush_xp_increment()
+function cp_reapply_on_loadout_change()
 {
 	self endon( "disconnect" );
-
-	waittillframeend;
-
-	while ( isdefined( self ) && isdefined( self.levelingXpQueue ) && self.levelingXpQueue > 0 )
+	if ( isdefined( self.cp_reapply_watching ) && self.cp_reapply_watching )
 	{
-		amount = self.levelingXpQueue;
-		weaponItem = -1;
-		if ( isdefined( self.levelingXpQueueWeapon ) )
+		return;
+	}
+	self.cp_reapply_watching = 1;
+	for ( ;; )
+	{
+		self waittill( "loadout_changed" );
+		wait( 1 );
+		if ( isdefined( self ) && isalive( self ) && isdefined( self.cp_purchase_raw ) )
 		{
-			weaponItem = self.levelingXpQueueWeapon;
-		}
-
-		// Keep per-signal amount bounded; split large awards across frames.
-		if ( amount > 1048575 )
-		{
-			amount = 1048575;
-		}
-		self.levelingXpQueue -= amount;
-		self.levelingXpQueueWeapon = -1;
-
-		slot = self getentitynumber() + 1;
-		if ( slot < 1 )
-		{
-			slot = 1;
-		}
-		if ( slot > 4 )
-		{
-			slot = 4;
-		}
-		// Send authoritative total (not delta). This makes missed-signal recovery
-		// automatic and prevents mission-transition loss when a delta is dropped.
-		setdvar( "cp_test_xp_p" + slot, get_xp() );
-		setdvar( "cp_test_xp_w" + slot, weaponItem );
-		self clientfield::increment_to_player( "levelingxp" );
-
-		if ( isdefined( self.levelingXpQueue ) && self.levelingXpQueue > 0 )
-		{
-			waittillframeend;
+			self thread give_purchased_cybercores();
 		}
 	}
+}
 
-	self.levelingXpFlush = 0;
-	self.levelingXpQueue = 0;
-	self.levelingXpQueueWeapon = -1;
+function cp_apply_sent_xp()
+{
+	if ( !isdefined( self ) || !isplayer( self ) || !isdefined( self.cp_xp_sent ) )
+	{
+		return;
+	}
+	self.cp_xp_override = self.cp_xp_sent;
+	self.pers["rankxp"] = self.cp_xp_override;
+	self SetDStat( "playerstatslist", "RANKXP", "StatValue", self.cp_xp_override );
+	self sync_client();
+}
+
+function cp_request_purchase_sync()
+{
+	self endon( "disconnect" );
+	wait( 5 );
+	if ( isdefined( self ) && isalive( self ) )
+	{
+		self openmenu( "CPPurchaseSync" );
+	}
 }
 
 function owned_item_indexes()
 {
 	indexes = [];
-	raw = getdvarstring( "cp_test_purchased_items", "" );
+	raw = "";
+	if ( isdefined( self ) && isplayer( self ) && isdefined( self.cp_purchase_raw ) )
+	{
+		raw = self.cp_purchase_raw;
+	}
 	if ( !isdefined( raw ) || raw == "" )
 	{
 		return indexes;
@@ -1156,20 +1059,11 @@ function give_purchased_cybercores()
 				continue;
 			}
 			index = getitemindexfromref( name );
-			owned = is_owned_item( indexes, index );
-			if ( !owned && index > 0 && self isitempurchased( index ) )
-			{
-				owned = true;
-			}
-			if ( !owned )
-			{
-				continue;
-			}
 			proindex = getitemindexfromref( name + "_pro" );
 			upgraded = is_owned_item( indexes, proindex );
-			if ( !upgraded && proindex > 0 && self isitempurchased( proindex ) )
+			if ( !upgraded && !is_owned_item( indexes, index ) && index != 100 && index != 114 && index != 128 )
 			{
-				upgraded = true;
+				continue;
 			}
 			self setcybercomability( name, upgraded );
 			//iprintln( "cp_test cybercore grant " + name + " upgraded=" + upgraded );
@@ -1267,7 +1161,56 @@ function signal_collectible_pickup( index )
 		self.cp_collseq = 0;
 	}
 	self.cp_collseq++;
-	setdvar( "cp_test_collectible_pickup", map_name + "|" + index + "|" + self.cp_collseq );
+	if ( index < 0 || index > 9 )
+	{
+		return;
+	}
+	self LUINotifyEvent( &"cp_collectible_notify", 1, index );
+}
+
+function coll_map_names()
+{
+	names = [];
+	names[names.size] = "cp_mi_eth_prologue";
+	names[names.size] = "cp_mi_cairo_aquifer";
+	names[names.size] = "cp_mi_cairo_infection";
+	names[names.size] = "cp_mi_cairo_infection2";
+	names[names.size] = "cp_mi_cairo_infection3";
+	names[names.size] = "cp_mi_cairo_lotus";
+	names[names.size] = "cp_mi_cairo_lotus2";
+	names[names.size] = "cp_mi_cairo_lotus3";
+	names[names.size] = "cp_mi_cairo_ramses";
+	names[names.size] = "cp_mi_sing_sgen";
+	names[names.size] = "cp_mi_sing_vengeance";
+	names[names.size] = "cp_mi_sing_blackstation";
+	names[names.size] = "cp_mi_sing_biodomes";
+	names[names.size] = "cp_mi_zurich_newworld";
+	names[names.size] = "cp_mi_zurich_coalescence";
+	names[names.size] = "cp_sh_mobile";
+	return names;
+}
+
+function coll_map_id( map_name )
+{
+	names = coll_map_names();
+	for ( i = 0; i < names.size; i++ )
+	{
+		if ( names[i] == map_name )
+		{
+			return i + 1;
+		}
+	}
+	return 0;
+}
+
+function coll_map_name( id )
+{
+	names = coll_map_names();
+	if ( id < 1 || id > names.size )
+	{
+		return "";
+	}
+	return names[id - 1];
 }
 
 function collectible_sync_cleanup()
@@ -1311,8 +1254,12 @@ function coll_mark_sent( key )
 
 function apply_published_collectibles()
 {
-	raw = getdvarstring( "cp_test_collectibles_published", "" );
-	if ( !isdefined( raw ) || raw == "" )
+	raw = "";
+	if ( isdefined( self.cp_collectibles_raw ) )
+	{
+		raw = self.cp_collectibles_raw;
+	}
+	if ( raw == "" )
 	{
 		return;
 	}
@@ -1325,12 +1272,16 @@ function apply_published_collectibles()
 	entries = strtok( raw, "," );
 	foreach ( entry in entries )
 	{
-		parts = strtok( entry, "=" );
+		parts = strtok( entry, ":" );
 		if ( parts.size != 2 )
 		{
 			continue;
 		}
-		map_name = parts[0];
+		map_name = coll_map_name( int( parts[0] ) );
+		if ( map_name == "" )
+		{
+			continue;
+		}
 		mask = int( parts[1] );
 		if ( !missionhascollectibles( map_name ) )
 		{

@@ -24,7 +24,6 @@ local ENABLE_DEMOUTILITY_WRAPPER = false
 local ENABLE_PAUSE_OVERRIDES = true
 local lastDebugXp = nil
 local lastModelXp = nil
-local lastDvarXp = nil
 local lastKitCount = nil
 
 local function debugHud(message)
@@ -205,39 +204,9 @@ local function effectiveXp()
 			lastXp = math.floor(value)
 		end
 	end
-	-- The server mirrors its live XP into this dvar. Reading it here keeps saving
-	-- working even if a clientfield update is missed.
-	local dvarXp = nil
-	if Engine ~= nil then
-		if type(Engine.DvarInt) == "function" then
-			local ok, value = pcall(Engine.DvarInt, nil, "cp_test_leveling_xp")
-			if ok then
-				local number = tonumber(value)
-				if number ~= nil and number >= 0 then
-					dvarXp = math.floor(number)
-				end
-			end
-		end
-		if type(Engine.DvarString) == "function" then
-			local ok, value = pcall(Engine.DvarString, nil, "cp_test_leveling_xp")
-			if ok then
-				local number = tonumber(value)
-				if number ~= nil and number >= 0 and (dvarXp == nil or number > dvarXp) then
-					dvarXp = math.floor(number)
-				end
-			end
-		end
-		if dvarXp ~= nil and dvarXp ~= lastDvarXp then
-			lastDvarXp = dvarXp
-			debugHud("dvar xp=" .. dvarXp)
-		end
-	end
 	local bestXp = modelXp
 	if lastXp ~= nil and (bestXp == nil or lastXp > bestXp) then
 		bestXp = lastXp
-	end
-	if dvarXp ~= nil and (bestXp == nil or dvarXp > bestXp) then
-		bestXp = dvarXp
 	end
 	modelXp = bestXp
 	if modelXp ~= nil then
@@ -454,7 +423,6 @@ end
 -- Collectibles: GSC signals pickups through the cp_test_collectible_pickup
 -- dvar; Lua persists them in the text save (pseudo-challenge ids) and
 -- publishes per-map ownership masks for GSC to mirror into stock storage.
-local lastCollectibleSeq = nil
 
 local STOCK_CP_MAPS = {
 	"cp_mi_eth_prologue",
@@ -513,48 +481,8 @@ local function collectibleMapNames()
 	return names
 end
 
-local function publishCollectibles()
-	if type(Leveling.getCollectiblesMask) ~= "function" or Engine == nil or type(Engine.SetDvar) ~= "function" then
-		return
-	end
-	local parts = {}
-	local maps = collectibleMapNames()
-	for i = 1, #maps do
-		local mask = Leveling.getCollectiblesMask(maps[i])
-		if mask > 0 then
-			parts[#parts + 1] = maps[i] .. "=" .. tostring(mask)
-		end
-	end
-	local joined = table.concat(parts, ",")
-	pcall(Engine.SetDvar, "cp_test_collectibles_published", joined)
-end
 
-local function pollCollectibles()
-	if Engine == nil or type(Engine.DvarString) ~= "function" then
-		return
-	end
-	local raw = nil
-	pcall(function() raw = Engine.DvarString(nil, "cp_test_collectible_pickup") end)
-	if type(raw) == "string" and raw ~= "" then
-		local mapName, indexText, seqText = string.match(raw, "^([^|]+)|(%d+)|(%d+)$")
-		local seq = tonumber(seqText)
-		if mapName ~= nil and seq ~= nil and seq ~= lastCollectibleSeq then
-			lastCollectibleSeq = seq
-			local index = tonumber(indexText) or 0
-			if type(Leveling.saveCollectible) == "function" then
-				local ok = Leveling.saveCollectible(mapName, index)
-				if ok then
-					publishCollectibles()
-				end
-			end
-		end
-	end
-	local current = nil
-	pcall(function() current = Engine.DvarString(nil, "cp_test_collectibles_published") end)
-	if current == nil or current == "" then
-		publishCollectibles()
-	end
-end
+
 
 local function refresh(HudRef)
 	if HudRef.Leveling == nil then
@@ -585,15 +513,8 @@ local function refresh(HudRef)
 	if type(CP_InstallDatasourcePrepareTracer) == "function" then
 		pcall(CP_InstallDatasourcePrepareTracer)
 	end
-	pcall(pollCollectibles)
-	-- Dvars reset on level load; keep the purchased-items list published so
-	-- the GSC spawn grants (cybercores/rigs) can read it after a transition.
-	if type(CP_PublishPurchasedItems) == "function" and Engine ~= nil and type(Engine.DvarString) == "function" then
-		local current = nil
-		pcall(function() current = Engine.DvarString(nil, "cp_test_purchased_items") end)
-		if current == nil or current == "" then
-			pcall(CP_PublishPurchasedItems)
-		end
+	if type(CP_PublishPurchasedItems) == "function" then
+		pcall(CP_PublishPurchasedItems)
 	end
 	-- Publish challenge completion totals for CSC helpers.
 	if type(CP_PublishChallengeCompletion) == "function" then
@@ -817,6 +738,43 @@ function LUI.createMenu.LevelingHUD(InstanceRef)
 	HudRef:playSound("menu_open", InstanceRef)
 	local modelRoot = Engine.GetModelForController(InstanceRef)
 	HudRef.buttonModel = Engine.CreateModel(modelRoot, "LevelingHUD.buttonPrompts")
+	pcall(function()
+		HudRef:subscribeToGlobalModel(InstanceRef, "PerController", "scriptNotify", function(model)
+			local name = Engine.GetModelValue(model)
+			local okData, data = pcall(CoD.GetScriptNotifyData, model)
+			if not okData or type(data) ~= "table" then
+				data = {}
+			end
+			if name == "cp_xp_notify" then
+				local weapon = tonumber(data[1]) or 0
+				local amount = tonumber(data[2]) or 0
+				local xp = tonumber(data[3]) or 0
+				if weapon > 0 and Leveling ~= nil and type(Leveling.setWeaponItemIndex) == "function" then
+					Leveling.setWeaponItemIndex(weapon - 1)
+				end
+				if weapon > 0 and amount > 0 and Leveling ~= nil and type(Leveling.addWeaponKill) == "function" then
+					for _ = 1, amount do
+						Leveling.addWeaponKill(weapon - 1)
+					end
+				end
+				if xp > 0 and Leveling ~= nil and type(Leveling.addXp) == "function" then
+					Leveling.addXp(xp, weapon > 0 and weapon - 1 or nil)
+				end
+			elseif name == "cp_challenge_notify" then
+				local challengeId = tonumber(data[1]) or 0
+				local amount = tonumber(data[2]) or 0
+				if challengeId > 0 and amount > 0 and Leveling ~= nil and type(Leveling.addChallengeProgress) == "function" then
+					pcall(Leveling.addChallengeProgress, challengeId, amount)
+				end
+			elseif name == "cp_collectible_notify" then
+				local index = tonumber(data[1])
+				local okMap, mapName = pcall(Engine.DvarString, nil, "ui_mapname")
+				if index ~= nil and okMap and type(mapName) == "string" and string.sub(mapName, 1, 3) == "cp_" and Leveling ~= nil and type(Leveling.saveCollectible) == "function" then
+					pcall(Leveling.saveCollectible, mapName, index)
+				end
+			end
+		end)
+	end)
 	debugHud("menu create elements")
 	createLevelingElements(HudRef)
 	debugHud("menu create events")

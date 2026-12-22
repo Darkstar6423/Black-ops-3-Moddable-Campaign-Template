@@ -5,6 +5,7 @@ rawfile,ui/leveling/custom_menus.lua
 rawfile,ui/leveling/leveling.lua
 rawfile,ui/leveling/leveling_hud.lua
 rawfile,ui/uieditor/menus/cplevels/cpmissionselect.lua
+rawfile,ui/uieditor/menus/cppurchasesync.lua
 rawfile,ui/uieditor/menus/hud/t7hud_cp_custom.lua
 rawfile,ui/uieditor/menus/spinner.lua
 rawfile,ui/uieditor/widgets/aar/cp/performancetab/performancetabwidgetcp.lua

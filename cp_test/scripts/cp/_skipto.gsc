@@ -1930,7 +1930,7 @@ function on_finalize_initialization()
 */
 function on_player_spawn()
 {
-	if(GetDvarInt("ui_blocksaves") == 0 && isdefined(self savegame::function_36adbb9c("savegame_score")))
+	if(isdefined(self savegame::function_36adbb9c("savegame_score")))
 	{
 		return;
 	}
@@ -2143,7 +2143,7 @@ function on_player_connect()
 		return;
 	}
 	self thread function_f2b024f8();
-	if(GetDvarInt("ui_blocksaves") == 0)
+	if(1)
 	{
 		if(self IsHost())
 		{
@@ -3214,7 +3214,7 @@ function function_eb66277b(skipto, starting)
 	{
 		foreach(e_player in level.players)
 		{
-			if(GetDvarInt("ui_blocksaves") == 0 && e_player IsHost() && isdefined(e_player savegame::function_36adbb9c("savegame_score")))
+			if(e_player IsHost() && isdefined(e_player savegame::function_36adbb9c("savegame_score")))
 			{
 				e_player savegame::function_bee608f0("savegame_score", e_player.pers["score"]);
 				e_player savegame::function_bee608f0("savegame_kills", e_player.pers["kills"]);
