@@ -389,27 +389,16 @@ local function setSavedKits(count)
 end
 
 function CustomMenus.getSavedKits()
-	local okRoot, root = pcall(Engine.GetModelForController, 0)
-	if okRoot and root ~= nil then
-		local okModel, model = pcall(Engine.GetModel, root, "unlockTokensCount")
-		if okModel and model ~= nil then
-			local okValue, value = pcall(Engine.GetModelValue, model)
-			if okValue and type(value) == "number" then
-				return setSavedKits(value)
-			end
+	if CampaignRank ~= nil and type(CampaignRank.LoadKits) == "function" then
+		local ok, saved = pcall(CampaignRank.LoadKits)
+		if ok and type(saved) == "number" then
+			return setSavedKits(saved)
 		end
 	end
 	if cachedKits ~= nil then
 		return cachedKits
 	end
-	if CampaignRank == nil or type(CampaignRank.LoadKits) ~= "function" then
-		return 0
-	end
-	local ok, saved = pcall(CampaignRank.LoadKits)
-	if not ok then
-		return 0
-	end
-	return setSavedKits(saved)
+	return 0
 end
 
 local function cpKitCost(index)
@@ -603,8 +592,6 @@ function CP_PublishPurchasedItems(extraIndex)
 		parts[i] = tostring(indexes[i])
 	end
 	local joined = table.concat(parts, ",")
-	local okProbe, probeResult = pcall(CampaignRank.IsPurchasedItem, 11)
-	debugLog("published purchased items count=" .. #indexes .. " campaignRank=" .. type(CampaignRank) .. " probe11 ok=" .. tostring(okProbe) .. " result=" .. tostring(probeResult))
 	if joined == "" and Engine ~= nil and type(Engine.DvarString) == "function" then
 		local okCur, current = pcall(Engine.DvarString, nil, "cp_test_purchased_items")
 		if okCur and type(current) == "string" and current ~= "" then
@@ -2493,7 +2480,7 @@ function CustomMenus.setControllerKitModels(controller)
 	if type(CP_InstallAARRankHooks) == "function" then
 		pcall(CP_InstallAARRankHooks)
 	end
-	-- applyFormatOverride() disabled for stock-path test
+	applyFormatOverride()
 	applySpendOverrides()
 	pcall(ensureChallengeMedalsDatasource)
 	pcall(installChallengeAccoladesDatasource)
@@ -2564,6 +2551,9 @@ local function applyMenuOverrides()
 	end
 end
 
+CustomMenus.installMenuOverrides = applyMenuOverrides
+pcall(applyMenuOverrides)
+
 function CustomMenus.refreshAllControllers()
 	if not ENABLE_PURCHASE_PATCHES then
 		return
@@ -2576,7 +2566,7 @@ function CustomMenus.refreshAllControllers()
 end
 
 if ENABLE_PURCHASE_PATCHES then
-	-- applyFormatOverride() disabled for stock-path test
+	applyFormatOverride()
 	applySpendOverrides()
 	applyWeaponLevelOverrides()
 	applySharedOverrides()
@@ -3000,7 +2990,6 @@ local function cpPublishMedalFlags()
 		flags[i] = tostring(ids[i]) .. ":" .. (cpIsChallengeDefComplete(defs[ids[i]]) and "1" or "0")
 	end
 	local joined = table.concat(flags, ",")
-	debugLog("cp medal flags set value=" .. joined)
 	return joined
 end
 

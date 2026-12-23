@@ -34,13 +34,13 @@ scriptparsetree,scripts/shared/rank_shared.gsc
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\scoreevents_shared.gsh,1795310776,
 scriptparsetree,scripts/shared/persistence.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.gsc,1797898358,
+	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.gsc,1797995790,
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
 scriptparsetree,scripts/shared/persistance_challenge.gsc
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistance_challenge.gsc,1797472059,
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
 scriptparsetree,scripts/shared/persistence.csc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.csc,1797831964,
+	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.csc,1797917771,
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
 scriptparsetree,scripts/shared/load_shared.gsc
 	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\load_shared.gsc,1797397644,

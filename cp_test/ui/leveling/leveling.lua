@@ -436,7 +436,6 @@ function Leveling.saveWeaponKills(value, itemIndex)
 		return false
 	end
 	local ok, written = pcall(campaignRank.SaveWeaponKills, kills, item)
-	debugLog("save weaponkills=" .. kills .. " item=" .. tostring(item) .. " written=" .. tostring(written))
 	if ok and written == true then
 		state.weaponKillsByItem[item] = kills
 		state.weaponKillsLoaded = true
@@ -445,13 +444,34 @@ function Leveling.saveWeaponKills(value, itemIndex)
 	return false
 end
 
+function Leveling.setKillTotal(total, weaponValue)
+	local model = Leveling.getModel()
+	if model == nil then
+		return
+	end
+	local weaponModel = Engine.GetModel(model, "killWeapon")
+	if weaponModel == nil then
+		weaponModel = Engine.CreateModel(model, "killWeapon")
+	end
+	local killModel = Engine.GetModel(model, "killCounter")
+	if killModel == nil then
+		killModel = Engine.CreateModel(model, "killCounter")
+	end
+	Engine.SetModelValue(weaponModel, weaponValue)
+	Engine.SetModelValue(killModel, total)
+end
+
 function Leveling.addWeaponKill(itemIndex)
+	return Leveling.addWeaponKills(itemIndex, 1)
+end
+
+function Leveling.addWeaponKills(itemIndex, count)
 	local item = normalizeItemIndex(itemIndex)
 	if item == nil then
 		return 0
 	end
 	local current = Leveling.getWeaponKills(item)
-	local nextValue = clampWeaponKills(current + 1)
+	local nextValue = clampWeaponKills(current + (tonumber(count) or 1))
 	if nextValue ~= current then
 		Leveling.saveWeaponKills(nextValue, item)
 	end
@@ -941,7 +961,6 @@ function Leveling.saveXp(value, path)
 	-- Only XP is authoritative here. Passing no rank lets the native bridge keep
 	-- whatever rank it already has, instead of rewriting it from a local formula.
 	local ok, written = pcall(campaignRank.SaveXP, xp)
-	debugLog("save xp=" .. xp .. " written=" .. tostring(written))
 	return ok and written == true
 end
 
@@ -974,7 +993,7 @@ function Leveling.applyXp(value)
 end
 
 function Leveling.attachPersistence(element)
-	if state.attached then
+	if state.attached and state.attachedElement == element then
 		return true
 	end
 	if element == nil or type(element.subscribeToModel) ~= "function" then
@@ -1078,10 +1097,21 @@ function Leveling.attachPersistence(element)
 					if value == nil then return end
 					value = math.floor(value + 0.5)
 					if state.lastKillCounter == nil then state.lastKillCounter = value return end
-					if value <= state.lastKillCounter then state.lastKillCounter = value return end
-					local delta = value - state.lastKillCounter
+					local kills = (value - state.lastKillCounter) % 1024
 					state.lastKillCounter = value
-					debugLog("kill +" .. tostring(delta) .. " (weapon kills via notify)")
+					if kills == 0 or kills > 64 then return end
+					local delta = kills * 100
+					local weaponItem = nil
+					local weaponModel = Engine.GetModel(model, "killWeapon")
+					local weaponValue = weaponModel and tonumber(Engine.GetModelValue(weaponModel)) or 0
+					if weaponValue > 0 then
+						weaponItem = weaponValue - 1
+						Leveling.setWeaponItemIndex(weaponItem)
+					end
+					if kills > 0 then
+						Leveling.addWeaponKills(weaponItem, kills)
+					end
+					Leveling.addXp(delta, weaponItem)
 				end)
 				if not ok2 then debugLog("kill cb err=" .. tostring(err2)) end
 			end
@@ -1095,6 +1125,7 @@ function Leveling.attachPersistence(element)
 
 	debugLog("attach subscribed=" .. tostring(subscribed) .. " killSub=" .. tostring(killOk))
 	state.attached = subscribed
+	state.attachedElement = subscribed and element or nil
 	return subscribed
 end
 
@@ -1103,6 +1134,11 @@ end
 -- never grants retroactive tokens, and the first level-up after the curve lands
 -- grants exactly one.
 local function noteLevelForTokens(xp)
+	if (tonumber(xp) or 0) <= 0 then
+		-- XP not loaded yet. A baseline taken now would be level 1, so the real
+		-- saved level would look like a level-up and grant kits on every restart.
+		return
+	end
 	local level = Leveling.levelForXp(xp)
 	if loadRankCurve() == nil then
 		-- Thresholds are still the local fallback. Don't award tokens against a
@@ -1195,7 +1231,6 @@ function Leveling.reportXp(value, opts)
 			state.lastSavedToDiskXp = current
 		end
 	end
-	debugLog("report xp=" .. tostring(previous) .. "->" .. tostring(current) .. " saved=" .. tostring(savedOk))
 
 	if not savedOk then
 		-- Keep previous persistedXp so future refreshes retry.
@@ -1228,29 +1263,13 @@ function Leveling.reportXp(value, opts)
 				end
 			end)
 			if weaponItem ~= nil then
-				debugLog("weapon xp gain=" .. gain .. " item=" .. weaponItem)
 				pcall(Leveling.addWeaponXp, gain, weaponItem)
-			else
-				debugLog("weapon xp gain skipped: no weapon item index")
 			end
 		else
 			state.weaponAwardArmed = true
 			debugLog("weapon xp baseline armed at xp=" .. current)
 		end
 
-		-- Save XP again after weapon XP work. Some native save paths rewrite the
-		-- whole save file; a later weaponXP save must not leave XP stale.
-		local okSave2, saved2 = pcall(Leveling.saveXp, current)
-		if okSave2 and saved2 == true then
-			state.lastSavedToDiskXp = current
-		else
-			local okRetry2, retrySaved2 = pcall(Leveling.saveXp, current)
-			if okRetry2 and retrySaved2 == true then
-				state.lastSavedToDiskXp = current
-			else
-				debugLog("report xp post-weapon save failed xp=" .. tostring(current))
-			end
-		end
 	end
 end
 

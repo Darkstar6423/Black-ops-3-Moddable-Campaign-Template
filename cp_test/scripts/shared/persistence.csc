@@ -15,7 +15,6 @@ function __init__()
 	// 1-bit counters (signals only). Per-player dvars carry ID/amount.
 	// Challenge: cp_test_challenge_p1..p4 (packed seq/id/amount)
 	// Kills: cp_test_kill_p1..p4 (amount)
-	clientfield::register( "toplayer", "levelingamount", 1, 1, "counter", &leveling_amount_callback, 0, 0 );
 	callback::on_spawned( &on_player_spawned );
 }
 
@@ -47,6 +46,7 @@ function init_model()
 	}
 	set_value( "xp", 0 );
 	set_value( "killCounter", 0 );
+	set_value( "hudRefresh", 0 );
 }
 
 function set_value( name, value )
@@ -165,32 +165,34 @@ function show_leveling_hud( localClientNum )
 	}
 	init_model();
 	wait 2;
-	level.cpsyncMenu = CreateLUIMenu( localClientNum, "CPPurchaseSync" );
-	OpenLUIMenu( localClientNum, level.cpsyncMenu );
-	if ( !isdefined( level.levelinghudmenu ) )
+	if ( !isdefined( level.cpsyncMenu ) )
 	{
-
-		level.levelinghudmenu = CreateLUIMenu( localClientNum, "LevelingHUD" );
+		level.cpsyncMenu = CreateLUIMenu( localClientNum, "CPPurchaseSync" );
+		OpenLUIMenu( localClientNum, level.cpsyncMenu );
 	}
 	if ( isdefined( level.levelinghudmenu ) )
 	{
-		OpenLUIMenu( localClientNum, level.levelinghudmenu );
+		CloseLUIMenu( localClientNum, level.levelinghudmenu );
 	}
+	level.levelinghudmenu = CreateLUIMenu( localClientNum, "LevelingHUD" );
+	OpenLUIMenu( localClientNum, level.levelinghudmenu );
+	level thread cp_kick_hud_refresh( localClientNum );
 }
 
-function leveling_amount_callback( localClientNum, oldVal, newVal, bNewEnt, bInitialSnap, fieldName, bWasTimeJump )
+function cp_kick_hud_refresh( localClientNum )
 {
+	wait 1;
 	init_model();
-
 	count = 0;
-	killModel = GetUIModel( level.levelingmodel, "killCounter" );
-	if ( isdefined( killModel ) )
+	model = GetUIModel( level.levelingmodel, "hudRefresh" );
+	if ( isdefined( model ) )
 	{
-		count = GetUIModelValue( killModel );
+		count = GetUIModelValue( model );
 		if ( !isdefined( count ) )
 		{
 			count = 0;
 		}
 	}
-	set_value( "killCounter", count + 1 );
+	set_value( "hudRefresh", count + 1 );
 }
+

@@ -513,13 +513,6 @@ local function refresh(HudRef)
 	if type(CP_InstallDatasourcePrepareTracer) == "function" then
 		pcall(CP_InstallDatasourcePrepareTracer)
 	end
-	if type(CP_PublishPurchasedItems) == "function" then
-		pcall(CP_PublishPurchasedItems)
-	end
-	-- Publish challenge completion totals for CSC helpers.
-	if type(CP_PublishChallengeCompletion) == "function" then
-		pcall(CP_PublishChallengeCompletion)
-	end
 	local xp = effectiveXp()
 	if xp ~= lastDebugXp then
 		lastDebugXp = xp
@@ -643,16 +636,19 @@ local function createLevelingElements(HudRef)
 		refresh(HudRef)
 	end
 
-	local function addRefreshTimer()
-		HudRef:addElement(LUI.UITimer.new(250, "leveling_refresh"))
-	end
-
-	local function onMenuPoll()
+	local function onHudRefresh()
+		refresh(HudRef)
 		updateMenuOverlay(HudRef)
-	end
-
-	local function addMenuTimer()
-		HudRef:addElement(LUI.UITimer.new(250, "leveling_menu_poll"))
+		pollChallengeBanner(HudRef)
+		if type(CP_PublishPurchasedItems) == "function" then
+			pcall(CP_PublishPurchasedItems)
+		end
+		if type(CP_PublishChallengeCompletion) == "function" then
+			pcall(CP_PublishChallengeCompletion)
+		end
+		if type(CPCustomMenus) == "table" and type(CPCustomMenus.installMenuOverrides) == "function" then
+			pcall(CPCustomMenus.installMenuOverrides)
+		end
 	end
 
 	local function onChallengeBannerHide()
@@ -672,11 +668,9 @@ local function createLevelingElements(HudRef)
 	end
 
 	HudRef:registerEventHandler(Leveling.EVENT_UPDATE, onLevelingEvent)
-	HudRef:registerEventHandler("leveling_refresh", onLevelingEvent)
-	HudRef:registerEventHandler("leveling_menu_poll", onMenuPoll)
 	HudRef:registerEventHandler("cp_challenge_banner_hide", onChallengeBannerHide)
-	pcall(addRefreshTimer)
-	pcall(addMenuTimer)
+	watchLevelingValue(HudRef, "hudRefresh", onHudRefresh)
+	pcall(onHudRefresh)
 
 	watchLevelingValue(HudRef, "xp", onLevelingChange)
 	watchLevelingValue(HudRef, "playerLevel", onLevelingChange)
@@ -747,24 +741,16 @@ function LUI.createMenu.LevelingHUD(InstanceRef)
 			end
 			if name == "cp_xp_notify" then
 				local weapon = tonumber(data[1]) or 0
-				local amount = tonumber(data[2]) or 0
-				local xp = tonumber(data[3]) or 0
-				if weapon > 0 and Leveling ~= nil and type(Leveling.setWeaponItemIndex) == "function" then
-					Leveling.setWeaponItemIndex(weapon - 1)
-				end
-				if weapon > 0 and amount > 0 and Leveling ~= nil and type(Leveling.addWeaponKill) == "function" then
-					for _ = 1, amount do
-						Leveling.addWeaponKill(weapon - 1)
-					end
-				end
-				if xp > 0 and Leveling ~= nil and type(Leveling.addXp) == "function" then
-					Leveling.addXp(xp, weapon > 0 and weapon - 1 or nil)
+				local total = tonumber(data[2]) or 0
+				if Leveling ~= nil and type(Leveling.setKillTotal) == "function" then
+					pcall(Leveling.setKillTotal, total, weapon)
 				end
 			elseif name == "cp_challenge_notify" then
 				local challengeId = tonumber(data[1]) or 0
 				local amount = tonumber(data[2]) or 0
 				if challengeId > 0 and amount > 0 and Leveling ~= nil and type(Leveling.addChallengeProgress) == "function" then
 					pcall(Leveling.addChallengeProgress, challengeId, amount)
+					pcall(pollChallengeBanner, HudRef)
 				end
 			elseif name == "cp_collectible_notify" then
 				local index = tonumber(data[1])
@@ -966,9 +952,6 @@ local function applyPauseMenuModels(controller)
 	local nextLevel = isMax and cap or (level + 1)
 	local curIcon = getPauseMenuRankIcon(level)
 	local nextIcon = getPauseMenuRankIcon(nextLevel)
-	if CampaignRank ~= nil and type(CampaignRank.Debug) == "function" then
-		pcall(CampaignRank.Debug, "pause xp=" .. tostring(xp) .. " level=" .. tostring(level) .. " next=" .. tostring(nextLevel) .. " cap=" .. tostring(cap) .. " curIcon=" .. tostring(curIcon) .. " nextIcon=" .. tostring(nextIcon))
-	end
 	local function setBar(name, value)
 		local okM, m = pcall(Engine.CreateModel, bar, name)
 		if okM and m ~= nil then
@@ -987,10 +970,13 @@ end
 
 applyMenuXpModels = applyPauseMenuModels
 
+local pauseTimerElements = setmetatable({}, { __mode = "k" })
+
 local function addPauseMenuTimer(element, controller)
-	if element == nil then
+	if element == nil or pauseTimerElements[element] == true then
 		return
 	end
+	pauseTimerElements[element] = true
 	pcall(function()
 		element:addElement(LUI.UITimer.new(1000, "leveling_pause_refresh"))
 		element:registerEventHandler("leveling_pause_refresh", function()
@@ -1072,6 +1058,10 @@ local function hookStartMenuMain()
 		end
 		if controller ~= nil then
 			pcall(applyPauseMenuModels, controller)
+		end
+		pcall(syncFabricationKits)
+		if type(CPCustomMenus) == "table" and type(CPCustomMenus.installMenuOverrides) == "function" then
+			pcall(CPCustomMenus.installMenuOverrides)
 		end
 		pcall(addPauseMenuTimer, menu, controller)
 		pcall(function()

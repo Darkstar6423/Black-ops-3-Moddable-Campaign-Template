@@ -21,7 +21,6 @@ function __init__()
 	// Per-player dvars carry IDs/amounts; 1-bit counters are just increment signals.
 	// cp_test_challenge_p1..p4 = packed challenge payload (seq/id/amount)
 	// cp_test_kill_p1..p4 = kill amount
-	clientfield::register( "toplayer", "levelingamount", 1, 1, "counter" );
 	callback::on_start_gametype( &on_start_gametype );
 	callback::on_connect( &on_player_connect );
 	callback::on_spawned( &on_player_spawned );
@@ -199,6 +198,49 @@ function cp_medals_loop()
 	}
 }
 
+function watch_upgraded_rigs()
+{
+	self endon( "disconnect" );
+	self endon( "death" );
+	for ( ;; )
+	{
+		wait( 1 );
+		if ( !isdefined( level._cybercom_rig_ability ) )
+		{
+			continue;
+		}
+		
+		indexes = owned_item_indexes();
+		foreach ( ability in level._cybercom_rig_ability )
+		{
+			iprintlnbold(ability.name);
+			proindex = getitemindexfromref( ability.name + "_pro" );
+			if ( proindex == -1 || !is_owned_item( indexes, proindex ) )
+			{
+				continue;
+			}
+			if ( self hascybercomrig( ability.name ) == 1 )
+			{
+				slots = [];
+				slots[0] = "cybercom_tacrig1";
+				slots[1] = "cybercom_tacrig2";
+				for ( slot = 0; slot < slots.size; slot++ )
+				{
+					rig = self getloadoutitemref( self.class_num, slots[slot] );
+					if ( isdefined( rig ) && rig.size > 4 && getsubstr( rig, rig.size - 4 ) == "_pro" )
+					{
+						rig = getsubstr( rig, 0, rig.size - 4 );
+					}
+					if ( isdefined( rig ) && rig == ability.name )
+					{
+						self setcybercomrig( ability.name, 1, slot );
+					}
+				}
+			}
+		}
+	}
+}
+
 function on_player_spawned()
 {
 	if ( !sessionmodeiscampaigngame() )
@@ -211,6 +253,7 @@ function on_player_spawned()
 	self thread cp_reapply_on_loadout_change();
 	self thread cp_request_purchase_sync();
 	self thread give_purchased_cybercores();
+	self thread watch_upgraded_rigs();
 	self thread watch_loadout_changes();
 	self thread collectible_sync_loop();
 }
@@ -832,14 +875,17 @@ function send_xp_increment( amount )
 	{
 		return;
 	}
-	self clientfield::increment_to_player( "levelingamount" );
 	weaponValue = 0;
 	if ( isdefined( self.levelingKillWeapon ) && self.levelingKillWeapon > 0 )
 	{
 		weaponValue = self.levelingKillWeapon;
 	}
-	xp = 100;
-	self LUINotifyEvent( &"cp_xp_notify", 3, weaponValue, amount, xp );
+	if ( !isdefined( self.levelingKillTotal ) )
+	{
+		self.levelingKillTotal = 0;
+	}
+	self.levelingKillTotal += amount;
+	self LUINotifyEvent( &"cp_xp_notify", 2, weaponValue, self.levelingKillTotal );
 }
 
 
@@ -943,9 +989,14 @@ function cp_apply_sent_xp()
 function cp_request_purchase_sync()
 {
 	self endon( "disconnect" );
+	if ( isdefined( self.cp_sync_map ) && self.cp_sync_map == level.script )
+	{
+		return;
+	}
 	wait( 5 );
 	if ( isdefined( self ) && isalive( self ) )
 	{
+		self.cp_sync_map = level.script;
 		self openmenu( "CPPurchaseSync" );
 	}
 }
@@ -1023,6 +1074,7 @@ function give_purchased_cybercores()
 	{
 		return;
 	}
+	self endon( "death" );
 	// Re-checked on every spawn: the purchased-items dvar is published by the
 	// Lua side, and the HUD may not have published yet on the very first spawn.
 	indexes = owned_item_indexes();
