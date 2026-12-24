@@ -3,7 +3,6 @@ require("ui.util.T7Overcharged")
 local SAVE_PATH = [[.\players\311210\3849441429\cp_test_leveling.txt]]
 
 InitializeT7OverchargedLuaOnly({
-	debug = true,
 	modname = "cp_test",
 	filespath = [[.\mods\cp_test\]],
 	workshopid = "3849441429",

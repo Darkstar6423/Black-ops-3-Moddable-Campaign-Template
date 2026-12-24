@@ -6,13 +6,13 @@ ignore_missing_shipped,core_post_gfx
 ignore_missing_shipped,core_ui
 ignore_missing_shipped,core_common
 rawfile,mod.cfg
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\mod.cfg,1797829996,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\mod.cfg,1798087858,
 rawfile,cp_mod.cfg
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\cp_mod.cfg,1797829996,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\cp_mod.cfg,1798087858,
 rawfile,mp_mod.cfg
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\mp_mod.cfg,1795311215,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\mp_mod.cfg,1709395713,
 rawfile,zm_mod.cfg
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\zm_mod.cfg,1795311215,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\zm_mod.cfg,1709395713,
 rawfile,ui/leveling/custom_menus.lua
 rawfile,ui/leveling/leveling.lua
 rawfile,ui/leveling/leveling_hud.lua
@@ -24,52 +24,52 @@ rawfile,ui/uieditor/menus/hud/t7hud_cp_custom.lua
 rawfile,ui/uieditor/menus/cplevels/cpmissionselect.lua
 rawfile,ui/uieditor/widgets/aar/cp/performancetab/performancetabwidgetcp.lua
 stringtable,ui/leveling/camo_requirements_cp.csv
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\ui\leveling\camo_requirements_cp.csv,1796440425,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\ui\leveling\camo_requirements_cp.csv,1798087858,
 stringtable,ui/leveling/challenges.csv
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\ui\leveling\challenges.csv,1797833517,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\ui\leveling\challenges.csv,1798087858,
 stringtable,gamedata/stats/cp/cp_statstable.csv
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\gamedata\stats\cp\cp_statstable.csv,1797664749,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\gamedata\stats\cp\cp_statstable.csv,1798087858,
 scriptparsetree,scripts/shared/rank_shared.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\rank_shared.gsc,1795310846,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\scoreevents_shared.gsh,1795310776,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\rank_shared.gsc,1606526994,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\scoreevents_shared.gsh,1606526960,
 scriptparsetree,scripts/shared/persistence.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.gsc,1797995790,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.gsc,1798089374,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/shared/persistance_challenge.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistance_challenge.gsc,1797472059,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistance_challenge.gsc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/shared/persistence.csc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.csc,1797917771,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\persistence.csc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/shared/load_shared.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\load_shared.gsc,1797397644,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\load_shared.gsc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/shared/load_shared.csc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\load_shared.csc,1795987404,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\shared\load_shared.csc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/cp/_cp_mod.csc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\cp\_cp_mod.csc,1796688964,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\cp\_cp_mod.csc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/cp/cp_test_door.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\cp\cp_test_door.gsc,1797829990,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\cp\cp_test_door.gsc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 scriptparsetree,scripts/cp/cp_test_rigs.gsc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\cp\cp_test_rigs.gsc,1797829993,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1795310846,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\scripts\cp\cp_test_rigs.gsc,1798087858,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\scripts\shared\shared.gsh,1606526960,
 texturecombo,core_mod
 assetlist,core_mod
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\raw\gamedata\playeranim\playeranimtypes.txt,1795311159,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\mods\cp_test\zone_source\core_mod.zone,1797829603,5cc25cb9,d913bd3a,40b17389,9336ff7b
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\zone_source\core_mod.class,1795310852,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\zone_source\core.class,1795310776,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\zone_source\default.class,1795310845,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\zone_source\mod_default.class,1795311163,
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\share\zone_source\base_patch.zpkg,1795311163,5a76b7f7,40123946,eb5bedee,b0ac8d77
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_pre_gfx.csv,1795311197,9a291896,f3713a9b,75a0b66e,703a40af
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_patch.csv,1795310896,414521c8,b00c4bd2,1cb776ba,dd6e2742
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_gfx.csv,1795310896,eb35b869,6f0759a0,375b27d8,7e4abcbc
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_post_gfx.csv,1795311159,c5b160fe,8def529b,2bc851dc,de320c91
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_ui.csv,1795310995,6eac37ef,af745f35,9f02acd6,5ef64937
-	file,C:\Program Files (x86)\Steam\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_common.csv,1795310614,019dcec6,25201477,4f369f35,6e14d2d0
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\raw\gamedata\playeranim\playeranimtypes.txt,1606526956,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\mods\cp_test\zone_source\core_mod.zone,1798087858,5cc25cb9,d913bd3a,40b17389,9336ff7b
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\zone_source\core_mod.class,1606526965,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\zone_source\core.class,1606526965,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\zone_source\default.class,1606526970,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\zone_source\mod_default.class,1606526848,
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\share\zone_source\base_patch.zpkg,1606526848,5a76b7f7,40123946,eb5bedee,b0ac8d77
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_pre_gfx.csv,1606527068,9a291896,f3713a9b,75a0b66e,703a40af
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_patch.csv,1606526931,414521c8,b00c4bd2,1cb776ba,dd6e2742
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_gfx.csv,1606527044,eb35b869,6f0759a0,375b27d8,7e4abcbc
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_post_gfx.csv,1606527131,c5b160fe,8def529b,2bc851dc,de320c91
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_ui.csv,1606527130,6eac37ef,af745f35,9f02acd6,5ef64937
+	file,E:\SteamLibrary\steamapps\common\Call of Duty Black Ops III\zone_source\all\assetlist\core_common.csv,1606525901,019dcec6,25201477,4f369f35,6e14d2d0
 errorcount,0

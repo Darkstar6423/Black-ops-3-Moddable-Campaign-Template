@@ -22,7 +22,6 @@ local SAVE_PATH = resolveSavePath()
 
 if CampaignRank == nil and type(InitializeT7OverchargedLuaOnly) == "function" then
 	pcall(InitializeT7OverchargedLuaOnly, {
-		debug = true,
 		modname = "cp_test",
 		filespath = [[.\mods\cp_test\]],
 		workshopid = "3849441429",

@@ -213,7 +213,6 @@ function watch_upgraded_rigs()
 		indexes = owned_item_indexes();
 		foreach ( ability in level._cybercom_rig_ability )
 		{
-			iprintlnbold(ability.name);
 			proindex = getitemindexfromref( ability.name + "_pro" );
 			if ( proindex == -1 || !is_owned_item( indexes, proindex ) )
 			{
