@@ -15,8 +15,6 @@ namespace
 {
 	constexpr const char* SAVE_FILE_NAME = "cp_test_leveling.txt";
 	constexpr const char* XP_DVAR = "cp_test_leveling_xp";
-	constexpr const char* RANK_DVAR = "cp_test_leveling_rank";
-	constexpr const char* CODPOINTS_DVAR = "cp_test_leveling_codpoints";
 	constexpr const char* KITS_DVAR = "cp_test_leveling_kits";
 	constexpr const char* WEAPON_XP_DVAR = "cp_test_leveling_weaponxp";
 	constexpr const char* WEAPON_KILLS_DVAR = "cp_test_leveling_weaponkills";
@@ -30,6 +28,11 @@ namespace
 	constexpr size_t MAX_WEAPON_KILL_ENTRIES = 512;
 	constexpr size_t MAX_CHALLENGE_ENTRIES = 128;
 	constexpr size_t MAX_COLLECTIBLE_ENTRIES = 256;
+	constexpr size_t MAX_MAP_ENTRIES = 64;
+	constexpr size_t MAX_MAP_NAME = 64;
+	constexpr long long MAX_DIFFICULTY = 4;
+	// Must hold every serialized field at its maximum size (see serialize()).
+	constexpr size_t SAVE_BUFFER_SIZE = 65536;
 
 	std::mutex save_mutex;
 	char configured_save_path[MAX_PATH] = {};
@@ -38,8 +41,6 @@ namespace
 	{
 		bool valid = false;
 		long long xp = 0;
-		long long rank = 1;
-		long long codpoints = 0;
 		long long kits = 0;
 		long long weaponxp = 0;
 		long long weapon_item[MAX_WEAPON_XP_ENTRIES] = {};
@@ -56,6 +57,9 @@ namespace
 		char collectible_map[MAX_COLLECTIBLE_ENTRIES][64] = {};
 		long long collectible_index[MAX_COLLECTIBLE_ENTRIES] = {};
 		size_t collectible_count_entries = 0;
+		char completed_map[MAX_MAP_ENTRIES][MAX_MAP_NAME] = {};
+		long long completed_difficulty[MAX_MAP_ENTRIES] = {};
+		size_t completed_map_count = 0;
 	};
 
 	void game_folder(char* output, size_t size)
@@ -636,6 +640,86 @@ namespace
 		}
 	}
 
+	bool is_map_name(const char* name)
+	{
+		if (name == nullptr || name[0] == '\0' || strlen(name) >= MAX_MAP_NAME)
+		{
+			return false;
+		}
+		// The name goes into a "name:difficulty,..." line, so keep separators out.
+		for (const char* current = name; *current != '\0'; ++current)
+		{
+			const char c = *current;
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Records a completed map, keeping the highest difficulty it was finished on.
+	bool set_completed_map(saved_rank& saved, const char* name, long long difficulty)
+	{
+		if (!is_map_name(name))
+		{
+			return false;
+		}
+		if (difficulty < 0) difficulty = 0;
+		if (difficulty > MAX_DIFFICULTY) difficulty = MAX_DIFFICULTY;
+
+		for (size_t index = 0; index < saved.completed_map_count; ++index)
+		{
+			if (strcmp(saved.completed_map[index], name) == 0)
+			{
+				if (difficulty > saved.completed_difficulty[index])
+				{
+					saved.completed_difficulty[index] = difficulty;
+				}
+				return true;
+			}
+		}
+		if (saved.completed_map_count >= MAX_MAP_ENTRIES)
+		{
+			return false;
+		}
+		strncpy_s(saved.completed_map[saved.completed_map_count], MAX_MAP_NAME, name, _TRUNCATE);
+		saved.completed_difficulty[saved.completed_map_count] = difficulty;
+		++saved.completed_map_count;
+		return true;
+	}
+
+	void parse_maps(const char* data, size_t size, saved_rank& saved)
+	{
+		const char* begin = nullptr;
+		const char* end = nullptr;
+		if (!parse_value_text(data, size, "maps", &begin, &end))
+		{
+			return;
+		}
+		while (begin < end)
+		{
+			const char* comma = begin;
+			while (comma < end && *comma != ',')
+			{
+				++comma;
+			}
+			const char* colon = begin;
+			while (colon < comma && *colon != ':')
+			{
+				++colon;
+			}
+			const size_t name_length = static_cast<size_t>(colon - begin);
+			if (name_length > 0 && name_length < MAX_MAP_NAME)
+			{
+				char name[MAX_MAP_NAME] = {};
+				memcpy(name, begin, name_length);
+				set_completed_map(saved, name, colon < comma ? parse_decimal(colon + 1, comma) : 0);
+			}
+			begin = comma < end ? comma + 1 : end;
+		}
+	}
+
 	void parse_challenges(const char* data, size_t size, saved_rank& saved)
 	{
 		const char* begin = nullptr;
@@ -757,7 +841,7 @@ namespace
 		path[0] = '\0';
 		save_path(path, sizeof(path));
 
-		static char data[4096];
+		static char data[SAVE_BUFFER_SIZE];
 		data[0] = '\0';
 		size_t length = 0;
 		read_path(path, data, sizeof(data), &length);
@@ -771,18 +855,15 @@ namespace
 		}
 
 		saved.xp = parse_value(data, length, "xp");
-		saved.rank = parse_value(data, length, "rank");
-		saved.codpoints = parse_value(data, length, "codpoints");
 		saved.kits = parse_value(data, length, "kits");
 		parse_weapon_xp(data, length, saved);
 		parse_weapon_kills(data, length, saved);
 		parse_challenges(data, length, saved);
 		parse_purchased(data, length, saved);
 		parse_collectibles(data, length, saved);
+		parse_maps(data, length, saved);
 
 		if (saved.xp < 0) saved.xp = 0;
-		if (saved.rank < 1) saved.rank = 1;
-		if (saved.codpoints < 0) saved.codpoints = 0;
 		if (saved.kits < 0) saved.kits = 0;
 		if (saved.weaponxp < 0) saved.weaponxp = 0;
 
@@ -956,6 +1037,38 @@ namespace
 		return true;
 	}
 
+	bool serialize_maps(const saved_rank& saved, char* output, size_t size)
+	{
+		if (size == 0)
+		{
+			return false;
+		}
+
+		output[0] = '\0';
+		size_t output_length = 0;
+
+		for (size_t index = 0; index < saved.completed_map_count; ++index)
+		{
+			char value[MAX_MAP_NAME + 32] = {};
+			const int written = _snprintf_s(value, sizeof(value), _TRUNCATE, "%s%s:%lld",
+				output_length == 0 ? "" : ",", saved.completed_map[index], saved.completed_difficulty[index]);
+			if (written <= 0)
+			{
+				continue;
+			}
+
+			const size_t value_length = static_cast<size_t>(written);
+			if (output_length + value_length + 1 > size)
+			{
+				break;
+			}
+			memcpy(output + output_length, value, value_length + 1);
+			output_length += value_length;
+		}
+
+		return true;
+	}
+
 	bool serialize_purchased(const saved_rank& saved, char* output, size_t size)
 	{
 		if (size == 0)
@@ -1001,15 +1114,17 @@ namespace
 		thread_local char weaponkills_data[8192];
 		thread_local char challenges_data[4096];
 		thread_local char collectibles_data[8192];
+		thread_local char maps_data[8192];
 		serialize_purchased(saved, purchased_data, sizeof(purchased_data));
 		serialize_weapon_xp(saved, weaponxp_data, sizeof(weaponxp_data));
 		serialize_weapon_kills(saved, weaponkills_data, sizeof(weaponkills_data));
 		serialize_challenges(saved, challenges_data, sizeof(challenges_data));
 		serialize_collectibles(saved, collectibles_data, sizeof(collectibles_data));
+		serialize_maps(saved, maps_data, sizeof(maps_data));
 
 				const int length = _snprintf_s(output, size, _TRUNCATE,
-			"xp=%lld\r\nrank=%lld\r\ncodpoints=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\nchallenges=%s\r\npurchased=%s\r\ncollectibles=%s\r\n",
-			saved.xp, saved.rank, saved.codpoints, saved.kits, weaponxp_data, weaponkills_data, challenges_data, purchased_data, collectibles_data);
+			"xp=%lld\r\nkits=%lld\r\nweaponxp=%s\r\nweaponkills=%s\r\nchallenges=%s\r\npurchased=%s\r\ncollectibles=%s\r\nmaps=%s\r\n",
+			saved.xp, saved.kits, weaponxp_data, weaponkills_data, challenges_data, purchased_data, collectibles_data, maps_data);
 		return length > 0;
 	}
 
@@ -1019,12 +1134,6 @@ namespace
 
 		_snprintf_s(value, sizeof(value), _TRUNCATE, "%lld", saved.xp);
 		game::Dvar_SetFromStringByName(XP_DVAR, value, true);
-
-		_snprintf_s(value, sizeof(value), _TRUNCATE, "%lld", saved.rank);
-		game::Dvar_SetFromStringByName(RANK_DVAR, value, true);
-
-		_snprintf_s(value, sizeof(value), _TRUNCATE, "%lld", saved.codpoints);
-		game::Dvar_SetFromStringByName(CODPOINTS_DVAR, value, true);
 
 		_snprintf_s(value, sizeof(value), _TRUNCATE, "%lld", saved.kits);
 		game::Dvar_SetFromStringByName(KITS_DVAR, value, true);
@@ -1086,13 +1195,12 @@ namespace
 
 	bool write_saved_rank(const saved_rank& saved)
 	{
-		thread_local char data[4096];
-		data[0] = '\0';
-		if (!serialize(saved, data, sizeof(data)))
+		std::string data(SAVE_BUFFER_SIZE, '\0');
+		if (!serialize(saved, data.data(), data.size()))
 		{
 			return false;
 		}
-		return write_save_file(data, strlen(data));
+		return write_save_file(data.data(), strlen(data.data()));
 	}
 }
 
@@ -1132,18 +1240,6 @@ namespace campaign_rank
 		saved.xp = static_cast<long long>(lua::lua_tonumber(s, 1));
 		if (saved.xp < 0) saved.xp = 0;
 		saved.valid = true;
-
-		if (hks::hksi_lua_gettop(s) >= 2 && lua::lua_isnumber(s, 2))
-		{
-			saved.rank = static_cast<long long>(lua::lua_tonumber(s, 2));
-			if (saved.rank < 1) saved.rank = 1;
-		}
-
-		if (hks::hksi_lua_gettop(s) >= 3 && lua::lua_isnumber(s, 3))
-		{
-			saved.codpoints = static_cast<long long>(lua::lua_tonumber(s, 3));
-			if (saved.codpoints < 0) saved.codpoints = 0;
-		}
 
 		const bool written = write_saved_rank(saved);
 		if (written)
@@ -1427,6 +1523,36 @@ namespace campaign_rank
 		return 1;
 	}
 
+	// Returns "map:difficulty,...". Only reads the file (no dvar publishing), so the
+	// UI can call it from stat lookups that run during map load.
+	int load_maps(lua::lua_State* s)
+	{
+		const auto saved = read_saved_rank();
+		char maps[8192] = {};
+		serialize_maps(saved, maps, sizeof(maps));
+		lua::lua_pushlstring(s, maps, strlen(maps));
+		return 1;
+	}
+
+	int save_map(lua::lua_State* s)
+	{
+		const int argc = hks::hksi_lua_gettop(s);
+		if (argc < 1 || !hks::hksi_lua_isstring(s, 1))
+		{
+			return lua::luaL_error(s, "CampaignRank.SaveMap requires a map name (and optional difficulty)");
+		}
+
+		const char* map_name = lua::lua_tostring(s, 1);
+		const long long difficulty = argc >= 2 && lua::lua_isnumber(s, 2)
+			? static_cast<long long>(lua::lua_tonumber(s, 2))
+			: 0;
+
+		auto saved = read_saved_rank();
+		const bool written = set_completed_map(saved, map_name, difficulty) && write_saved_rank(saved);
+		lua::lua_pushboolean(s, written ? 1 : 0);
+		return 1;
+	}
+
 	int is_purchased_item(lua::lua_State* s)
 	{
 		if (hks::hksi_lua_gettop(s) < 1 || !lua::lua_isnumber(s, 1))
@@ -1587,6 +1713,8 @@ namespace campaign_rank
 				{"IncrementChallenge", increment_challenge},
 				{"LoadCollectibles", load_collectibles},
 				{"SaveCollectible", save_collectible},
+				{"LoadMaps", load_maps},
+				{"SaveMap", save_map},
 				{"IsPurchasedItem", is_purchased_item},
 				{"SavePurchasedItem", save_purchased_item},
 				{"SetKitRestore", set_kit_restore},

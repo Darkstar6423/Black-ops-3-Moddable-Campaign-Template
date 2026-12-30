@@ -1820,6 +1820,9 @@ local function applyCamoKillOverrides()
 		local orig = CoD.Menu.NewForUIEditor
 		local patched = function(menuName)
 			local name = tostring(menuName)
+			if type(CP_InstallSafehouseButton) == "function" then
+				pcall(CP_InstallSafehouseButton)
+			end
 			if name == "GunsmithCamoSelect" or name == "WeaponCustomization" then
 				installCamoRuntimeOverrides()
 				debugLog("camo menu build " .. name)
@@ -5290,6 +5293,65 @@ end
 
 pcall(applyCollectiblesDStatOverride)
 
+-- Same idea for map completion: answer PlayerStatsByMap.<map>.hasBeenCompleted
+-- and .highestStats.HIGHEST_DIFFICULTY reads from the text save.
+local function mapCompletionStat(path)
+	for i = 1, #path - 2 do
+		if path[i] == "PlayerStatsByMap" then
+			local isCompleted = path[i + 2] == "hasBeenCompleted"
+			local isDifficulty = path[i + 2] == "highestStats" and path[i + 3] == "HIGHEST_DIFFICULTY"
+			if not isCompleted and not isDifficulty then return nil end
+			local leveling = getLevelingModule()
+			if leveling == nil or type(leveling.getCompletedDifficulty) ~= "function" then return nil end
+			local ok, difficulty = pcall(leveling.getCompletedDifficulty, path[i + 1])
+			if not ok then return nil end
+			if isCompleted then return difficulty ~= nil and 1 or 0 end
+			return difficulty or 0
+		end
+	end
+	return nil
+end
+
+local function applyMapCompletionDStatOverride()
+	if getPatch("__cp_test_map_completion_dstat_patch") ~= nil then
+		return
+	end
+	local installed = {}
+	for _, name in ipairs({ "GetDStat", "GetDStatInt", "GetDStatFloat", "GetDStatBool" }) do
+		local original = Engine ~= nil and Engine[name] or nil
+		if type(original) == "function" then
+			local patched = function(...)
+				local value = mapCompletionStat({ ... })
+				if value == nil then return original(...) end
+				if name == "GetDStatBool" then return value ~= 0 end
+				return value
+			end
+			Engine[name] = patched
+			installed[name] = patched
+		end
+	end
+	if CoD ~= nil and type(CoD.GetCombatRecordStatForPath) == "function" then
+		local originalPath = CoD.GetCombatRecordStatForPath
+		local patchedPath = function(controller, path, ...)
+			if type(path) == "string" then
+				local tokens = {}
+				for token in string.gmatch(path, "[%w_]+") do
+					tokens[#tokens + 1] = token
+				end
+				local value = mapCompletionStat(tokens)
+				if value ~= nil then return value end
+			end
+			return originalPath(controller, path, ...)
+		end
+		CoD.GetCombatRecordStatForPath = patchedPath
+		installed.GetCombatRecordStatForPath = patchedPath
+	end
+	setPatch("__cp_test_map_completion_dstat_patch", installed)
+	debugLog("map completion dstat override installed")
+end
+
+pcall(applyMapCompletionDStatOverride)
+
 -- TEMP diagnostic: log which medal/accolade/challenge datasources prepare.
 local function installDatasourcePrepareTracer()
 	if type(DataSources) ~= "table" then
@@ -5873,81 +5935,85 @@ local function cpAddUsermapItems(controller, menu)
 	end
 end
 
--- Force the two stock completion markers used by the campaign UI:
---   allMapsUnlocked  -> out-of-order/classified gating in CPMapsList
---   hasBeenCompleted -> per-map completion used by MRV and wardrobe access
-CP_ForceCampaignLevelMarkers = function(controller)
+-- Map completion comes from the text save ("maps" key); see
+-- Leveling.loadCompletedMaps.
+local function completedMapDifficulty(mapName)
+	local leveling = getLevelingModule()
+	if leveling == nil or type(leveling.getCompletedDifficulty) ~= "function" then
+		return nil
+	end
+	local ok, difficulty = pcall(leveling.getCompletedDifficulty, mapName)
+	return ok and difficulty or nil
+end
+
+-- Mirror the text save into the stock stats that the campaign UI reads directly:
+--   allMapsUnlocked  -> keeps every mission selectable
+--   hasBeenCompleted -> per-map completion
+--   HIGHEST_DIFFICULTY -> per-map completion difficulty
+CP_SyncCampaignLevelStats = function(controller)
 	if type(Engine) ~= "table" or type(Engine.GetPlayerStats) ~= "function" then
-		return false
+		return
 	end
 	local mode = (Enum ~= nil and Enum.eModes ~= nil) and Enum.eModes.MODE_CAMPAIGN or nil
 	local okStats, stats = pcall(Engine.GetPlayerStats, controller, CoD.STATS_LOCATION_NORMAL, mode)
-	if not okStats or stats == nil then return false end
+	if not okStats or stats == nil then return end
 
-	pcall(function()
-		if type(stats.allMapsUnlocked) == "table" then
-			pcall(function() stats.allMapsUnlocked:set(1) end)
-		else
-			local m = Engine.GetModel(stats, "allMapsUnlocked")
-			if m == nil and type(Engine.CreateModel) == "function" then
-				m = Engine.CreateModel(stats, "allMapsUnlocked")
-			end
-			if m ~= nil then Engine.SetModelValue(m, 1) end
-		end
-	end)
-
-	pcall(function()
-		if type(CoD.mapsTable) ~= "table" or stats.PlayerStatsByMap == nil then return end
-		for mapId, map in pairs(CoD.mapsTable) do
-			local root = (type(map) == "table" and map.rootMapName) or mapId
-			if root ~= nil then
-				local mapModel = Engine.GetModel(stats.PlayerStatsByMap, root)
-				if mapModel == nil and type(Engine.CreateModel) == "function" then
-					mapModel = Engine.CreateModel(stats.PlayerStatsByMap, root)
-				end
-				if mapModel ~= nil then
-					local completed = Engine.GetModel(mapModel, "hasBeenCompleted")
-					if completed == nil and type(Engine.CreateModel) == "function" then
-						completed = Engine.CreateModel(mapModel, "hasBeenCompleted")
-					end
-					if completed ~= nil then Engine.SetModelValue(completed, 1) end
-				end
-				local direct = stats.PlayerStatsByMap[root]
-				if type(direct) == "table" and type(direct.hasBeenCompleted) == "table" and type(direct.hasBeenCompleted.set) == "function" then
-					pcall(direct.hasBeenCompleted.set, 1)
-				end
-			end
-		end
-	end)
-	return true
-end
-
-CP_ForceMissionSelectListComplete = function(menu)
-	if menu == nil or type(Engine) ~= "table" then return end
-	local okList, list = pcall(function() return menu.CPMapsList end)
-	if not okList or list == nil then return end
-	local items = list.CPMapsList
-	if type(items) ~= "table" then return end
-
-	local function setField(model, field, value)
-		local ok, m = pcall(function()
-			local found = Engine.GetModel(model, field)
-			if found == nil and type(Engine.CreateModel) == "function" then
-				found = Engine.CreateModel(model, field)
-			end
-			return found
+	local function setStat(getNode, value)
+		pcall(function()
+			local node = getNode()
+			if node:get() ~= value then node:set(value) end
 		end)
-		if ok and m ~= nil then pcall(Engine.SetModelValue, m, value) end
 	end
 
-	for i = 1, #items do
-		local item = items[i]
-		if type(item) == "table" then
-			setField(item.model, "classified", false)
-			setField(item.model, "completed", true)
-			setField(item.model, "completedOutOfOrder", false)
-			setField(item.model, "isCurrentMap", false)
-			setField(item.model, "completedDifficultyAlpha", 1)
+	setStat(function() return stats.allMapsUnlocked end, 1)
+	if type(CoD.mapsTable) ~= "table" then return end
+	for mapId, map in pairs(CoD.mapsTable) do
+		local root = type(map) == "table" and map.rootMapName or mapId
+		if cpUsermapStartsWith(root, "cp_mi_") then
+			local difficulty = completedMapDifficulty(root)
+			setStat(function() return stats.PlayerStatsByMap[root].hasBeenCompleted end, difficulty ~= nil and 1 or 0)
+			setStat(function() return stats.PlayerStatsByMap[root].highestStats.HIGHEST_DIFFICULTY end, difficulty or 0)
+		end
+	end
+end
+
+-- Overwrite the completion fields of every mission row with the text save.
+-- Every mission stays selectable; the first unfinished one is the current one.
+CP_SyncMissionSelectList = function(menu)
+	if menu == nil or type(Engine) ~= "table" then return end
+	local okList, list = pcall(function() return menu.CPMapsList end)
+	if not okList or type(list) ~= "table" then return end
+
+	local function readField(model, field)
+		local ok, value = pcall(function()
+			return Engine.GetModelValue(Engine.GetModel(model, field))
+		end)
+		return ok and value or nil
+	end
+
+	local currentFound = false
+	for i = 1, #list do
+		local item = list[i]
+		if type(item) == "table" and item.model ~= nil then
+			local mapId = type(item.properties) == "table" and item.properties.mapId or nil
+			local stockMap = mapId ~= nil and type(CoD.mapsTable) == "table" and CoD.mapsTable[mapId] or nil
+			local root = type(stockMap) == "table" and stockMap.rootMapName
+				or readField(item.model, "rootMapName") or mapId
+			local difficulty = completedMapDifficulty(root)
+			local isCurrent = stockMap ~= nil and difficulty == nil and not currentFound
+			if isCurrent then currentFound = true end
+
+			cpSetModelValue(item.model, "classified", false)
+			cpSetModelValue(item.model, "completed", difficulty ~= nil)
+			cpSetModelValue(item.model, "completedOutOfOrder", false)
+			cpSetModelValue(item.model, "isCurrentMap", isCurrent)
+			cpSetModelValue(item.model, "completedDifficultyAlpha", difficulty ~= nil and 1 or 0)
+			if difficulty ~= nil then
+				local icon = type(CoD.DIFFICULTY_ICON) == "table" and CoD.DIFFICULTY_ICON[difficulty] or nil
+				local text = type(CoD.DIFFICULTY) == "table" and CoD.DIFFICULTY[difficulty] or nil
+				if icon ~= nil then cpSetModelValue(item.model, "completedDifficulty", icon) end
+				if text ~= nil then cpSetModelValue(item.model, "completedDifficultyText", text) end
+			end
 			if type(item.properties) == "table" then
 				item.properties.classified = false
 			end
@@ -5972,33 +6038,116 @@ function CP_InstallCPUsermapMissionSelect()
 			cpUsermapPrepareSeen[menu] = true
 			cpUsermapDebug("CPMapsList.prepare invoked (menuType=" .. type(menu) .. ")")
 		end
-		-- Set the stats markers before stock prepare reads them.
-		if type(CP_ForceCampaignLevelMarkers) == "function" then
-			pcall(CP_ForceCampaignLevelMarkers, controller)
+		-- Pick up completions saved since the last build, then update the stats
+		-- before stock prepare reads them.
+		local leveling = getLevelingModule()
+		if leveling ~= nil and type(leveling.loadCompletedMaps) == "function" then
+			pcall(leveling.loadCompletedMaps, true)
 		end
+		pcall(CP_SyncCampaignLevelStats, controller)
 		local ok, err = pcall(originalPrepare, controller, menu, filter)
 		if not ok then
 			cpUsermapDebug("stock CPMapsList prepare failed: " .. tostring(err))
 			return
 		end
-		-- Force the UI models/properties to the completed state as well.
-		if type(CP_ForceMissionSelectListComplete) == "function" then
-			pcall(CP_ForceMissionSelectListComplete, menu)
-		end
 		local okAdd, addErr = pcall(cpAddUsermapItems, controller, menu)
 		if not okAdd then
 			cpUsermapDebug("append failed: " .. tostring(addErr))
 		end
+		pcall(CP_SyncMissionSelectList, menu)
 	end
 	ds.__cp_usermap_patch = true
 	cpUsermapDebug("CPMissionSelect usermap patch installed")
 	return true
 end
 
-for cpController = 0, 3 do
-	pcall(CP_ForceCampaignLevelMarkers, cpController)
-end
 pcall(CP_InstallCPUsermapMissionSelect)
+
+-- ---------------------------------------------------------------------------
+-- Campaign lobby "Go to Safehouse" button. Stock shows it when
+-- HighestMapReachedGreaterThan(controller, 1), i.e. once the first mission is
+-- done, but that stat is not saved with mods loaded. Any completed map in the
+-- text save counts instead.
+-- ---------------------------------------------------------------------------
+local CP_MISSION_ORDER = {
+	"cp_mi_eth_prologue",
+	"cp_mi_zurich_newworld",
+	"cp_mi_sing_blackstation",
+	"cp_mi_sing_biodomes",
+	"cp_mi_sing_sgen",
+	"cp_mi_sing_vengeance",
+	"cp_mi_cairo_ramses",
+	"cp_mi_cairo_infection",
+	"cp_mi_cairo_aquifer",
+	"cp_mi_cairo_lotus",
+	"cp_mi_zurich_coalescence",
+}
+
+local function anyMapCompleted()
+	local leveling = getLevelingModule()
+	if leveling == nil or type(leveling.loadCompletedMaps) ~= "function" then
+		return false
+	end
+	local ok, maps = pcall(leveling.loadCompletedMaps, false)
+	return ok and type(maps) == "table" and next(maps) ~= nil
+end
+
+-- The mission after the furthest completed one.
+local function nextCampaignMission()
+	local nextIndex = 1
+	for i = 1, #CP_MISSION_ORDER do
+		if completedMapDifficulty(CP_MISSION_ORDER[i]) ~= nil then
+			nextIndex = i + 1
+		end
+	end
+	return CP_MISSION_ORDER[math.min(nextIndex, #CP_MISSION_ORDER)]
+end
+
+local safehouseGate = nil
+local safehouseAction = nil
+
+-- Safe to call repeatedly: the stock files may load after this one.
+CP_InstallSafehouseButton = function()
+	if type(HighestMapReachedGreaterThan) == "function" and HighestMapReachedGreaterThan ~= safehouseGate then
+		local original = HighestMapReachedGreaterThan
+		safehouseGate = function(controller, mapIndex, ...)
+			if (tonumber(mapIndex) or 0) <= 1 and anyMapCompleted() then
+				return true
+			end
+			return original(controller, mapIndex, ...)
+		end
+		HighestMapReachedGreaterThan = safehouseGate
+		debugLog("safehouse button gate installed")
+	end
+
+	local button = type(CoD.LobbyButtons) == "table" and CoD.LobbyButtons.CP_GOTO_SAFEHOUSE or nil
+	if type(button) == "table" and type(button.action) == "function" and button.action ~= safehouseAction then
+		local original = button.action
+		safehouseAction = function(...)
+			-- Stock opens the safehouse of the saved game's map. With no saved game,
+			-- or one on a custom map, there is no safehouse to look up, so act as if
+			-- the next mission was queued.
+			local target = Engine.GetSavedMapQueuedMap()
+			if target == nil or target == "" then
+				target = Engine.GetSavedMap()
+			end
+			if target ~= nil and CoD.mapsTable[target] ~= nil then
+				return original(...)
+			end
+			local mission = nextCampaignMission()
+			debugLog("safehouse: no stock saved map (" .. tostring(target) .. "), using " .. mission)
+			local getQueuedMap = Engine.GetSavedMapQueuedMap
+			Engine.GetSavedMapQueuedMap = function() return mission end
+			local ok, err = pcall(original, ...)
+			Engine.GetSavedMapQueuedMap = getQueuedMap
+			if not ok then error(err, 0) end
+		end
+		button.action = safehouseAction
+		debugLog("safehouse button action installed")
+	end
+end
+
+pcall(CP_InstallSafehouseButton)
 
 -- Exposed so the leveling module can grant tokens without re-requiring this file.
 CPCustomMenus = CustomMenus

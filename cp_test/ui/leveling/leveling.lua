@@ -651,6 +651,59 @@ function Leveling.saveCollectible(mapName, index)
 	return false
 end
 
+-- Completed maps are stored under the "maps" key in the text save (native
+-- CampaignRank.SaveMap/LoadMaps) as "mapname:difficulty" entries, where
+-- difficulty is the highest one (0-4) the map was finished on.
+local completedMaps = nil
+
+function Leveling.loadCompletedMaps(force)
+	if completedMaps ~= nil and not force then
+		return completedMaps
+	end
+	local campaignRank = CampaignRank
+	if campaignRank == nil or type(campaignRank.LoadMaps) ~= "function" then
+		return completedMaps or {}
+	end
+	local ok, value = pcall(campaignRank.LoadMaps)
+	if not ok or type(value) ~= "string" then
+		return completedMaps or {}
+	end
+	local maps = {}
+	for mapName, difficulty in string.gmatch(value, "([^,:]+):(%d+)") do
+		maps[mapName] = tonumber(difficulty)
+	end
+	completedMaps = maps
+	return maps
+end
+
+-- Highest difficulty the map was completed on, or nil when not completed.
+function Leveling.getCompletedDifficulty(mapName)
+	if mapName == nil then
+		return nil
+	end
+	return Leveling.loadCompletedMaps(false)[tostring(mapName)]
+end
+
+function Leveling.saveCompletedMap(mapName, difficulty)
+	local level = toInteger(difficulty, 0)
+	local current = Leveling.getCompletedDifficulty(mapName)
+	if current ~= nil and current >= level then
+		return true
+	end
+	local campaignRank = CampaignRank
+	if campaignRank == nil or type(campaignRank.SaveMap) ~= "function" then
+		debugLog("save map skipped: native SaveMap unavailable (old T7Overcharged.dll?)")
+		return false
+	end
+	local ok, written = pcall(campaignRank.SaveMap, mapName, level)
+	debugLog("save map=" .. tostring(mapName) .. " difficulty=" .. tostring(level) .. " written=" .. tostring(written))
+	if ok and written == true then
+		Leveling.loadCompletedMaps(true)
+		return true
+	end
+	return false
+end
+
 function Leveling.addChallengeProgress(challengeId, amount)
 	local id = toInteger(challengeId, -1)
 	if id < 0 then
@@ -957,8 +1010,6 @@ function Leveling.saveXp(value, path)
 		return false
 	end
 	local xp = clampXp(value)
-	-- Only XP is authoritative here. Passing no rank lets the native bridge keep
-	-- whatever rank it already has, instead of rewriting it from a local formula.
 	local ok, written = pcall(campaignRank.SaveXP, xp)
 	return ok and written == true
 end

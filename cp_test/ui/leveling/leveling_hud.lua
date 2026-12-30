@@ -443,6 +443,19 @@ local STOCK_CP_MAPS = {
 	"cp_sh_mobile",
 }
 
+-- Name of the running map for maps that have no STOCK_CP_MAPS id.
+local function currentMapName()
+	local ok, name = pcall(Engine.DvarString, nil, "ui_mapname")
+	if ok and type(name) == "string" and string.sub(name, 1, 3) == "cp_" then
+		return name
+	end
+	ok, name = pcall(Engine.GetCurrentMap)
+	if ok and type(name) == "string" and name ~= "" then
+		return name
+	end
+	return nil
+end
+
 local function collectibleMapNames()
 	local names = {}
 	local seen = {}
@@ -730,6 +743,8 @@ function LUI.createMenu.LevelingHUD(InstanceRef)
 	HudRef:setLeftRight(true, true, 0, 0)
 	HudRef:setTopBottom(true, true, 0, 0)
 	HudRef:playSound("menu_open", InstanceRef)
+	-- Read now: ui_mapname can already name the next map when this one ends.
+	local hudMapName = currentMapName()
 	local modelRoot = Engine.GetModelForController(InstanceRef)
 	HudRef.buttonModel = Engine.CreateModel(modelRoot, "LevelingHUD.buttonPrompts")
 	pcall(function()
@@ -757,6 +772,13 @@ function LUI.createMenu.LevelingHUD(InstanceRef)
 				local okMap, mapName = pcall(Engine.DvarString, nil, "ui_mapname")
 				if index ~= nil and okMap and type(mapName) == "string" and string.sub(mapName, 1, 3) == "cp_" and Leveling ~= nil and type(Leveling.saveCollectible) == "function" then
 					pcall(Leveling.saveCollectible, mapName, index)
+				end
+			elseif name == "cp_map_complete_notify" then
+				-- data[1]: id in STOCK_CP_MAPS (same order as coll_map_names in
+				-- persistence.gsc), 0 for custom maps. data[2]: difficulty.
+				local mapName = STOCK_CP_MAPS[tonumber(data[1]) or 0] or hudMapName
+				if mapName ~= nil and Leveling ~= nil and type(Leveling.saveCompletedMap) == "function" then
+					pcall(Leveling.saveCompletedMap, mapName, tonumber(data[2]) or 0)
 				end
 			end
 		end)

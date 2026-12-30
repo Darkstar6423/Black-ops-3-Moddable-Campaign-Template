@@ -10,6 +10,7 @@
 #precache( "eventstring", "cp_xp_notify" );
 #precache( "eventstring", "cp_challenge_notify" );
 #precache( "eventstring", "cp_collectible_notify" );
+#precache( "eventstring", "cp_map_complete_notify" );
 
 REGISTER_SYSTEM_EX( "persistence", &__init__, &__init__system__, undefined )
 
@@ -43,10 +44,97 @@ function on_start_gametype()
 	level.levelingstepconfig = 50;
 	level.levelingaikillconfig = 50;
 	thread ensure_rank_curve();
+	level thread watch_map_completion();
 	if ( isdefined( level.rankTable ) && isdefined( level.maxRank ) )
 	{
 		//iprintln( "cp_test rank table cap=" + ( level.maxRank + 1 ) + " maxxp=" + rank::getRankInfoMaxXp( level.maxRank ) );
 	}
+}
+
+// The stock skipto script sets level.level_ending when the last objective of a map
+// is finished, before the fade out and the after action report.
+function watch_map_completion()
+{
+	if ( isdefined( level.cp_completion_map ) || !sessionmodeiscampaigngame() || sessionmodeiscampaignzombiesgame() )
+	{
+		return;
+	}
+	// Read at map start: the next map can be preloaded before this one ends.
+	map_name = tolower( getdvarstring( "ui_mapname" ) );
+	if ( getsubstr( map_name, 0, 3 ) != "cp_" )
+	{
+		map_name = level.script;
+	}
+	level.cp_completion_map = map_name;
+	if ( issubstr( map_name, "cp_sh_" ) )
+	{
+		return;
+	}
+	while ( !( isdefined( level.level_ending ) && level.level_ending ) )
+	{
+		wait( 0.05 );
+	}
+	complete_current_map();
+}
+
+// Saves the current map as completed for every player. Custom maps that do not end
+// through the stock skipto flow can call persistence::complete_current_map().
+function complete_current_map()
+{
+	if ( !isdefined( level.cp_completion_map ) )
+	{
+		return;
+	}
+	mission = completed_mission_name( level.cp_completion_map );
+	if ( mission == "" )
+	{
+		return;
+	}
+	difficulty = 0;
+	if ( isdefined( level.gameskilllowest ) )
+	{
+		difficulty = int( level.gameskilllowest );
+	}
+	else if ( isdefined( level.gameskill ) )
+	{
+		difficulty = int( level.gameskill );
+	}
+	// 0 means "not a stock map"; the UI then uses its own ui_mapname.
+	id = coll_map_id( mission );
+	// Repeated in case a client is rebuilding its HUD; saving twice is harmless.
+	for ( i = 0; i < 3; i++ )
+	{
+		foreach ( player in getplayers() )
+		{
+			player LUINotifyEvent( &"cp_map_complete_notify", 2, id, difficulty );
+		}
+		wait( 0.5 );
+	}
+}
+
+// Some stock missions span several maps. Only the last one completes the mission,
+// which the UI lists under the first map's name.
+function completed_mission_name( map_name )
+{
+	switch ( map_name )
+	{
+		case "cp_mi_sing_biodomes":
+		case "cp_mi_cairo_ramses":
+		case "cp_mi_cairo_infection":
+		case "cp_mi_cairo_infection2":
+		case "cp_mi_cairo_lotus":
+		case "cp_mi_cairo_lotus2":
+			return "";
+		case "cp_mi_sing_biodomes2":
+			return "cp_mi_sing_biodomes";
+		case "cp_mi_cairo_ramses2":
+			return "cp_mi_cairo_ramses";
+		case "cp_mi_cairo_infection3":
+			return "cp_mi_cairo_infection";
+		case "cp_mi_cairo_lotus3":
+			return "cp_mi_cairo_lotus";
+	}
+	return map_name;
 }
 
 function on_player_connect()
@@ -71,7 +159,7 @@ function bootstrap_saved_xp()
 	{
 		return;
 	}
-	// Keep pers/DStat aligned with the mod's saved XP. The stock campaign rank
+	// Keep pers aligned with the mod's saved XP (GetDStat/SetDStat are disabled in GSC). The stock campaign rank
 	// system writes its own mission/accolade XP into these fields through the
 	// engine's AddRankXPValue. Without this clamp that stock XP leaks into
 	// get_xp(), gets credited during the mission, and is then lost at the AAR
@@ -86,17 +174,9 @@ function bootstrap_saved_xp()
 			{
 				curXp = int( self.pers["rankxp"] );
 			}
-			statXp = self GetDStat( "playerstatslist", "RANKXP", "StatValue" );
-			if ( !isdefined( statXp ) )
-			{
-				statXp = -1;
-			}
-			if ( curXp != savedXp || statXp != savedXp )
+			if ( curXp != savedXp )
 			{
 				self.pers["rankxp"] = savedXp;
-				// Reset the stock stat too, otherwise a reconnect/spawn reseeds
-				// pers from it and the stock total comes straight back.
-				self SetDStat( "playerstatslist", "RANKXP", "StatValue", savedXp );
 				info = get_info();
 				rankid = info.levelnum - 1;
 				if ( rankid < 0 )
@@ -529,17 +609,6 @@ function sync_native_rank( info )
 	}
 	self.pers["rankxp"] = info.xp;
 	self.pers["rank"] = rankid;
-	// Keep the stock rank stat aligned with mod XP so stock campaign awards cannot
-	// reseed pers["rankxp"] on a later connect/spawn.
-	statXp = self GetDStat( "playerstatslist", "RANKXP", "StatValue" );
-	if ( !isdefined( statXp ) )
-	{
-		statXp = -1;
-	}
-	if ( statXp != info.xp )
-	{
-		self SetDStat( "playerstatslist", "RANKXP", "StatValue", info.xp );
-	}
 	self.cur_ranknum = rankid;
 	if ( !isdefined( self.levelingnativerank ) || self.levelingnativerank != rankid )
 	{
@@ -981,7 +1050,6 @@ function cp_apply_sent_xp()
 	}
 	self.cp_xp_override = self.cp_xp_sent;
 	self.pers["rankxp"] = self.cp_xp_override;
-	self SetDStat( "playerstatslist", "RANKXP", "StatValue", self.cp_xp_override );
 	self sync_client();
 }
 
