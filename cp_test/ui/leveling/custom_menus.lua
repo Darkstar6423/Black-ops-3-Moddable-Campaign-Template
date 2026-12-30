@@ -1823,6 +1823,9 @@ local function applyCamoKillOverrides()
 			if type(CP_InstallSafehouseButton) == "function" then
 				pcall(CP_InstallSafehouseButton)
 			end
+			if type(CP_InstallStartGameButton) == "function" then
+				pcall(CP_InstallStartGameButton)
+			end
 			if name == "GunsmithCamoSelect" or name == "WeaponCustomization" then
 				installCamoRuntimeOverrides()
 				debugLog("camo menu build " .. name)
@@ -6148,6 +6151,94 @@ CP_InstallSafehouseButton = function()
 end
 
 pcall(CP_InstallSafehouseButton)
+
+-- ---------------------------------------------------------------------------
+-- Campaign menu "Start Game". With a mod loaded, stock crashes with "exceeded
+-- limit of 1024 scriptbundle" when this is pressed first: it sets the map and
+-- launches at once. Picking a mission works, because that moves to the mission
+-- lobby before launching. Take that same route here, and start the latest
+-- mission instead of always the first.
+-- ---------------------------------------------------------------------------
+local START_POLL_MS = 250
+local START_SETTLE_POLLS = 4
+local START_MAX_POLLS = 60
+
+local function launchFromMissionLobby(menu, controller, mission)
+	-- Mission select blocks checkpoint saves (replays); a normal start does not.
+	Engine.SetDvar("cp_queued_level", "")
+	Engine.SetDvar("ui_useloadingmovie", "1")
+	Engine.SetDvar("skipto", "")
+	Engine.SetDvar("sv_saveGameSkipto", "")
+	Engine.SetDvar("ui_blocksaves", "0")
+	debugLog("start game: launching " .. mission)
+	CoD.LobbyBase.LaunchGame(menu, controller, Enum.LobbyType.LOBBY_TYPE_GAME)
+end
+
+local function startLatestMission(menu, element, controller)
+	if menu.cpStartPending then
+		return
+	end
+	if CheckNavRestrictions(menu, element, controller, menu) then
+		return
+	end
+
+	local lan = Engine.GetLobbyNetworkMode() == Enum.LobbyNetworkMode.LOBBY_NETWORKMODE_LAN
+	local targets = LobbyData.UITargets
+	local target = lan and targets.UI_CPLOBBYLANCUSTOMGAME or targets.UI_CPLOBBYONLINECUSTOMGAME
+	local mission = nextCampaignMission()
+	local root = Engine.GetGlobalModel()
+
+	debugLog("start game: selecting " .. mission .. ", moving to " .. tostring(target.name))
+	Dvar.lobby_maxLocalPlayers:set(2)
+	Engine.SetModelValue(Engine.CreateModel(root, "cpLobby"), lan and "lan" or "custom")
+	SetMap(controller, mission, false)
+	NavigateToLobby(menu, target.name, false, controller)
+
+	menu.cpStartPending = true
+	local polls, settled = 0, 0
+	local function poll()
+		polls = polls + 1
+		local nav = Engine.GetModelValue(Engine.CreateModel(Engine.GetGlobalModel(), "lobbyRoot.lobbyNav"))
+		settled = nav == target.id and settled + 1 or 0
+		if settled >= START_SETTLE_POLLS then
+			menu.cpStartPending = nil
+			launchFromMissionLobby(menu, controller, mission)
+		elseif polls >= START_MAX_POLLS then
+			menu.cpStartPending = nil
+			debugLog("start game: mission lobby did not open, not launching (nav " .. tostring(nav) .. ")")
+		else
+			menu:addElement(LUI.UITimer.newElementTimer(START_POLL_MS, true, poll))
+		end
+	end
+	menu:addElement(LUI.UITimer.newElementTimer(START_POLL_MS, true, poll))
+end
+
+local startActions = {}
+
+-- Safe to call repeatedly: the stock files may load after this one.
+CP_InstallStartGameButton = function()
+	if type(CoD.LobbyButtons) ~= "table" then
+		return
+	end
+	for _, name in ipairs({ "CP_START_GAME", "CP_LAN_START_GAME" }) do
+		local button = CoD.LobbyButtons[name]
+		if type(button) == "table" and type(button.action) == "function" and button.action ~= startActions[name] then
+			local original = button.action
+			startActions[name] = function(menu, element, controller, ...)
+				-- Stock shows a warning for more than two local players.
+				if Engine.IsCampaignModeZombies() or
+					Engine.GetLobbyLocalClientCount(Enum.LobbyType.LOBBY_TYPE_PRIVATE) > 2 then
+					return original(menu, element, controller, ...)
+				end
+				return startLatestMission(menu, element, controller)
+			end
+			button.action = startActions[name]
+			debugLog("start game button installed: " .. name)
+		end
+	end
+end
+
+pcall(CP_InstallStartGameButton)
 
 -- Exposed so the leveling module can grant tokens without re-requiring this file.
 CPCustomMenus = CustomMenus
