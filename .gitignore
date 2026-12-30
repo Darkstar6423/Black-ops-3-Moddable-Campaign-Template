@@ -88,6 +88,7 @@ build
 *.svclog
 *.scc
 *.dll
+*.ff
 
 # Visual C++ cache files
 ipch/
