@@ -6095,8 +6095,12 @@ local function anyMapCompleted()
 	return ok and type(maps) == "table" and next(maps) ~= nil
 end
 
--- The mission after the furthest completed one.
+-- The mission after the furthest completed one, read fresh from the text save.
 local function nextCampaignMission()
+	local leveling = getLevelingModule()
+	if leveling ~= nil and type(leveling.loadCompletedMaps) == "function" then
+		pcall(leveling.loadCompletedMaps, true)
+	end
 	local nextIndex = 1
 	for i = 1, #CP_MISSION_ORDER do
 		if completedMapDifficulty(CP_MISSION_ORDER[i]) ~= nil then
@@ -6153,11 +6157,14 @@ end
 pcall(CP_InstallSafehouseButton)
 
 -- ---------------------------------------------------------------------------
--- Campaign menu "Start Game". With a mod loaded, stock crashes with "exceeded
+-- Campaign menu "Start Game" and "Resume Story". With a mod loaded, stock crashes with "exceeded
 -- limit of 1024 scriptbundle" when this is pressed first: it sets the map and
 -- launches at once. Picking a mission works, because that moves to the mission
 -- lobby before launching. Take that same route here, and start the latest
 -- mission instead of always the first.
+-- Resume Story follows the stock campaign save, which does not move on when a
+-- mission is finished with mods loaded. If that mission is already completed in
+-- the text save, start the latest one; otherwise resume the checkpoint.
 -- ---------------------------------------------------------------------------
 local START_POLL_MS = 250
 local START_SETTLE_POLLS = 4
@@ -6213,6 +6220,23 @@ local function startLatestMission(menu, element, controller)
 	menu:addElement(LUI.UITimer.newElementTimer(START_POLL_MS, true, poll))
 end
 
+local function resumeStory(original, menu, element, controller, ...)
+	local saved = Engine.GetSavedMapQueuedMap()
+	if saved == nil or saved == "" then
+		saved = Engine.GetSavedMap()
+	end
+	local latest = nextCampaignMission()
+	local stockMap = saved ~= nil and CoD.mapsTable[saved] or nil
+	local mission = type(stockMap) == "table" and stockMap.rootMapName or saved
+	local finished = saved == nil or saved == "" or completedMapDifficulty(mission) ~= nil
+	debugLog("resume story: saved " .. tostring(saved) .. " (" .. tostring(mission) .. ") finished=" ..
+		tostring(finished) .. " latest=" .. latest)
+	if finished then
+		return startLatestMission(menu, element, controller)
+	end
+	return original(menu, element, controller, ...)
+end
+
 local startActions = {}
 
 -- Safe to call repeatedly: the stock files may load after this one.
@@ -6220,7 +6244,7 @@ CP_InstallStartGameButton = function()
 	if type(CoD.LobbyButtons) ~= "table" then
 		return
 	end
-	for _, name in ipairs({ "CP_START_GAME", "CP_LAN_START_GAME" }) do
+	for _, name in ipairs({ "CP_START_GAME", "CP_LAN_START_GAME", "CP_RESUME_GAME", "CP_RESUME_GAME_LAN" }) do
 		local button = CoD.LobbyButtons[name]
 		if type(button) == "table" and type(button.action) == "function" and button.action ~= startActions[name] then
 			local original = button.action
@@ -6229,6 +6253,9 @@ CP_InstallStartGameButton = function()
 				if Engine.IsCampaignModeZombies() or
 					Engine.GetLobbyLocalClientCount(Enum.LobbyType.LOBBY_TYPE_PRIVATE) > 2 then
 					return original(menu, element, controller, ...)
+				end
+				if string.find(name, "RESUME", 1, true) then
+					return resumeStory(original, menu, element, controller, ...)
 				end
 				return startLatestMission(menu, element, controller)
 			end

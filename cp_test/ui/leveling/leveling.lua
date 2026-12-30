@@ -672,7 +672,8 @@ function Leveling.loadCompletedMaps(force)
 	for mapName, difficulty in string.gmatch(value, "([^,:]+):(%d+)") do
 		maps[mapName] = tonumber(difficulty)
 	end
-	completedMaps = maps
+	-- An early read can come back empty; keep reading until there is something.
+	completedMaps = next(maps) ~= nil and maps or nil
 	return maps
 end
 
