@@ -36,7 +36,6 @@ scriptparsetree,scripts/shared/persistance_challenge.gsc
 scriptparsetree,scripts/shared/persistence.csc
 scriptparsetree,scripts/shared/load_shared.gsc
 scriptparsetree,scripts/shared/load_shared.csc
-scriptparsetree,scripts/cp/_cp_mod.csc
 scriptparsetree,scripts/cp/cp_test_door.gsc
 scriptparsetree,scripts/cp/cp_test_rigs.gsc
 

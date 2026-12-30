@@ -10,7 +10,7 @@
 #using scripts\shared\blood;
 #using scripts\shared\drown;
 #using scripts\shared\_explode;
-#using scripts\cp\_cp_mod;
+#using scripts\shared\persistence;
 
 //Weapons
 #using scripts\shared\weapons_shared;
@@ -24,7 +24,7 @@ REGISTER_SYSTEM( "load", &__init__, undefined )
 
 function __init__()
 {
-	cp_mod::init();
+	persistence_ui::load_hud();
 }
 
 function art_review()
