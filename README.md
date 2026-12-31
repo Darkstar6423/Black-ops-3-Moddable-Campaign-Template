@@ -43,7 +43,7 @@ Each row in `ui/leveling/custom_cores.csv` is one ability. A new name in the `co
 | `name`, `desc`, `upgrade_desc` | Text shown in the menus. Do not use commas |
 | `icon` | Image name |
 | `weapon`, `weapon_pro` | Gadget weapons for the ability and its upgrade, without the `_cp` ending. Leave empty for a placeholder |
-| `preview` | Item number from `cp_statstable.csv` whose 3D model is shown in the purchase menu |
+| `preview` | Name of the 3D model shown in the purchase menu, such as `p7_core_t7_cp_hud_ability_icon_overdrive`. A model of your own also needs an `xmodel,` line in `zone_source/core_mod.zone` |
 | `core_icon`, `core_desc` | Shown in the loadout. Only read from the core's first row |
 | `outline` | Button colour: `control`, `martial`, `chaos`, or red green blue from 0 to 255, such as `170 80 255`. Only read from the core's first row |
 

@@ -10,7 +10,9 @@
 --   icon          image name
 --   weapon, weapon_pro         gadget weapons for the ability and its upgrade
 --                 (empty for a placeholder that does nothing when picked)
---   preview       stock item index whose model is shown in the purchase menu
+--   preview       model shown in the purchase menu, such as
+--                 p7_core_t7_cp_hud_ability_icon_overdrive. A model of your own
+--                 also needs an xmodel line in core_mod.zone
 --   core_icon, core_desc       shown in the loadout's core menu; only the first
 --                 row of a core is read
 --   outline       button colour in the purchase menu, also from the first row:
@@ -107,7 +109,7 @@ function Cores.load()
 		end
 		local item = {
 			ability = cell(0), id = tonumber(cell(1)), core = cell(2), coreName = cell(3), slot = cell(4),
-			name = cell(5), desc = cell(6), upgradeDesc = cell(7), icon = cell(8), preview = tonumber(cell(11)),
+			name = cell(5), desc = cell(6), upgradeDesc = cell(7), icon = cell(8), preview = cell(11),
 		}
 		if item.id ~= nil then
 			local validSlot = false
@@ -394,6 +396,17 @@ function Cores.installPurchaseMenu()
 			return element
 		end
 	end)
+	-- The stock preview function gets the model's name from here.
+	local util = CoD.CACUtility
+	util.GetCybercoreXModel = wrapped("custom_cores_xmodel", util.GetCybercoreXModel, function(original)
+		return function(index, ...)
+			local item = Cores.isCustomIndex(index) and Cores.itemForIndex(index) or nil
+			if item ~= nil then
+				return item.preview
+			end
+			return original(index, ...)
+		end
+	end)
 	UpdateShownCybercoreXmodel = wrapped("custom_cores_preview", UpdateShownCybercoreXmodel, function(original)
 		return function(element, controller, ...)
 			local model = element:getModel(controller, "baseItemIndex")
@@ -401,19 +414,12 @@ function Cores.installPurchaseMenu()
 			if not Cores.isCustomIndex(index) then
 				return original(element, controller, ...)
 			end
-			-- The engine has no model for a custom ability, so show a stock one.
+			-- Nothing to show for an empty slot or a row without a model.
 			local item = Cores.itemForIndex(index)
-			if item == nil or item.preview == nil then
+			if item == nil or item.preview == "" then
 				return
 			end
-			local preview = controllerModel(controller, "CPCustomCorePreview")
-			set(preview, "baseItemIndex", item.preview)
-			set(preview, "prereqItemIndex", -1)
-			return original({
-				getModel = function(_, _, name)
-					return name ~= nil and Engine.GetModel(preview, name) or preview
-				end,
-			}, controller, ...)
+			return original(element, controller, ...)
 		end
 	end)
 end

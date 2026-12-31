@@ -1,8 +1,8 @@
 ability,id,core,core_name,slot,name,desc,upgrade_desc,icon,weapon,weapon_pro,preview,core_icon,core_desc,outline
-cp_speed_boost,2001,cybercore_custom1,Test Core,root,Speed Boost,Move faster for a few seconds.,Speed Boost lasts longer and recharges faster.,cp_custom_icon_speed_boost,cp_custom_speed_boost,cp_custom_speed_boost_pro,114,t7_cp_menu_cac_icon_martial,A test core.,170 80 255
-cp_test_l1,2002,cybercore_custom1,Test Core,L1,Test L1,Placeholder ability in slot L1.,Placeholder upgrade in slot L1.,cp_custom_icon_speed_boost,,,115,,,
-cp_test_l2,2003,cybercore_custom1,Test Core,L2,Test L2,Placeholder ability in slot L2.,Placeholder upgrade in slot L2.,cp_custom_icon_speed_boost,,,116,,,
-cp_test_l3,2004,cybercore_custom1,Test Core,L3,Test L3,Placeholder ability in slot L3.,Placeholder upgrade in slot L3.,cp_custom_icon_speed_boost,,,117,,,
-cp_test_r1,2005,cybercore_custom1,Test Core,R1,Test R1,Placeholder ability in slot R1.,Placeholder upgrade in slot R1.,cp_custom_icon_speed_boost,,,118,,,
-cp_test_r2,2006,cybercore_custom1,Test Core,R2,Test R2,Placeholder ability in slot R2.,Placeholder upgrade in slot R2.,cp_custom_icon_speed_boost,,,119,,,
-cp_test_r3,2007,cybercore_custom1,Test Core,R3,Test R3,Placeholder ability in slot R3.,Placeholder upgrade in slot R3.,cp_custom_icon_speed_boost,,,120,,,
+cp_speed_boost,2001,cybercore_custom1,Test Core,root,Speed Boost,Move faster for a few seconds.,Speed Boost lasts longer and recharges faster.,cp_custom_icon_speed_boost,cp_custom_speed_boost,cp_custom_speed_boost_pro,p7_core_t7_cp_hud_ability_icon_overdrive,t7_cp_menu_cac_icon_martial,A test core.,170 80 255
+cp_test_l1,2002,cybercore_custom1,Test Core,L1,Test L1,Placeholder ability in slot L1.,Placeholder upgrade in slot L1.,cp_custom_icon_speed_boost,,,p7_core_t7_cp_hud_ability_icon_exobreakdown,,,
+cp_test_l2,2003,cybercore_custom1,Test Core,L2,Test L2,Placeholder ability in slot L2.,Placeholder upgrade in slot L2.,cp_custom_icon_speed_boost,,,p7_core_t7_cp_hud_ability_icon_hijack,,,
+cp_test_l3,2004,cybercore_custom1,Test Core,L3,Test L3,Placeholder ability in slot L3.,Placeholder upgrade in slot L3.,cp_custom_icon_speed_boost,,,p7_core_t7_cp_hud_ability_icon_actamo,,,
+cp_test_r1,2005,cybercore_custom1,Test Core,R1,Test R1,Placeholder ability in slot R1.,Placeholder upgrade in slot R1.,cp_custom_icon_speed_boost,,,p7_core_t7_cp_hud_ability_icon_unstoppableforce,,,
+cp_test_r2,2006,cybercore_custom1,Test Core,R2,Test R2,Placeholder ability in slot R2.,Placeholder upgrade in slot R2.,cp_custom_icon_speed_boost,,,p7_core_t7_cp_hud_ability_icon_rapidstrike,,,
+cp_test_r3,2007,cybercore_custom1,Test Core,R3,Test R3,Placeholder ability in slot R3.,Placeholder upgrade in slot R3.,cp_custom_icon_speed_boost,,,p7_core_t7_cp_hud_ability_icon_concussive_wave,,,
