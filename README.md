@@ -13,6 +13,8 @@ project can be demoed [here.](https://steamcommunity.com/sharedfiles/filedetails
 - cyber core unlocks
 - fabrication tokens and purchases with it. (1 token is granted per level)
 - Camo Progression for weapons, camos can be added to the UI from the CSV <YourMod>/ui/leveling/camo_requirements_cp.csv
+- Custom cyber cores, added from the CSV <YourMod>/ui/leveling/custom_cores.csv
+
 ## Getting Started
 
 ### Prerequisites
@@ -23,7 +25,35 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
 
 1. Create a mod in the black ops 3 mod tools with your desired codename.
 2. drag and drop the contents of the release into the mod directory and choose to replace all.
-3. Make sure core_mod is selected when compiling.
+3. Copy the `source_data` and `texture_assets` folders from this repository into your Black Ops 3 root folder. They hold the weapons and icon for the test core, and linking fails without them.
+4. Make sure core_mod is selected when compiling.
+
+If you link from the command line, run `gdtdb.exe /update` in the `gdtdb` folder first so the new weapons are found.
+
+### Adding a custom cyber core
+
+Each row in `ui/leveling/custom_cores.csv` is one ability. A new name in the `core` column adds a new core, with its own tab in the purchase menu. The included Test Core has a working Speed Boost and six placeholders you can replace or delete.
+
+| Column | What it does |
+| --- | --- |
+| `ability` | Unique script name for the ability |
+| `id` | Unique number from 1001 to 9999. Purchases are saved under it, so never change or reuse one after release |
+| `core`, `core_name` | The core's unique name, and the text shown to players |
+| `slot` | Place in the tree: `root`, `L1`, `L2`, `L3`, `R1`, `R2` or `R3` |
+| `name`, `desc`, `upgrade_desc` | Text shown in the menus. Do not use commas |
+| `icon` | Image name |
+| `weapon`, `weapon_pro` | Gadget weapons for the ability and its upgrade, without the `_cp` ending. Leave empty for a placeholder |
+| `preview` | Item number from `cp_statstable.csv` whose 3D model is shown in the purchase menu |
+| `core_icon`, `core_desc` | Shown in the loadout. Only read from the core's first row |
+| `outline` | Button colour: `control`, `martial`, `chaos`, or red green blue from 0 to 255, such as `170 80 255`. Only read from the core's first row |
+
+To make an ability work:
+
+1. Create its two gadget weapons. `source_data/cp_custom_cores.gdt` has examples to copy. Their asset names must end in `_cp`.
+2. Add both weapons to `zone_source/core_mod.zone`, with the `_cp` ending.
+3. Add what the ability does to `ability_on()` and `ability_off()` in `scripts/cp/cp_custom_cores.gsc`.
+
+The ability wheel has six buttons, so a core's seventh ability can be bought but not selected. Challenge id 9001 is used to save the equipped custom core, so do not use it in `challenges.csv`.
 
 ## Acknowledgments
 
