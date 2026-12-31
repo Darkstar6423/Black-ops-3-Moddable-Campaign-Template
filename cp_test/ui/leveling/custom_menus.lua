@@ -670,7 +670,7 @@ local function isFrontendRankContext()
 	return false
 end
 
-local function getSavedLevel()
+local function getLiveLevel()
 	if Engine == nil or type(Engine.GetGlobalModel) ~= "function" or type(Engine.GetModel) ~= "function" then
 		return nil
 	end
@@ -693,6 +693,29 @@ local function getSavedLevel()
 		return nil
 	end
 	return tonumber(value)
+end
+
+-- The live level only exists once a mission's HUD is up. The loadout prompt at
+-- mission start opens before that, so fall back to the level in the text save.
+-- Kept with the patch markers because installed hooks outlive a script reload;
+-- each reload clears it so a level gained since then is picked up.
+setPatch("text_save_level", nil)
+local function getSavedLevel()
+	local level = getLiveLevel()
+	if level ~= nil and level >= 1 then
+		return level
+	end
+	local textSaveLevel = getPatch("text_save_level")
+	if textSaveLevel == nil then
+		local ok, saved = pcall(function()
+			local leveling = getLevelingModule()
+			return leveling.getInfo(leveling.loadXp()).level
+		end)
+		textSaveLevel = ok and tonumber(saved) or nil
+		setPatch("text_save_level", textSaveLevel)
+		debugLog("saved level from text save: " .. tostring(saved))
+	end
+	return textSaveLevel
 end
 
 local function getUnlockInfo(itemIndex, controller)
@@ -1847,6 +1870,23 @@ local function applyCamoKillOverrides()
 				if installCharacterCustomizationHook ~= nil then pcall(installCharacterCustomizationHook) end
 				debugLog("cp_custom_char menu build " .. name)
 			end
+			if name == "AbilityWheel" then
+				local wheel = orig(menuName)
+				setPatch("ability_wheel", wheel)
+				LUI.OverrideFunction_CallOriginalSecond(wheel, "close", function()
+					if getPatch("ability_wheel") == wheel then
+						setPatch("ability_wheel", nil)
+					end
+				end)
+				return wheel
+			elseif name == "ChooseClass_InGame" or name == "CybercoreSelectionMenu" then
+				setPatch("ability_wheel", nil)
+			end
+			if name == "Lobby" and type(CP_WatchCampaignLobby) == "function" then
+				local menu = orig(menuName)
+				pcall(CP_WatchCampaignLobby, menu)
+				return menu
+			end
 			return orig(menuName)
 		end
 		CoD.Menu.NewForUIEditor = patched
@@ -2148,7 +2188,9 @@ local function applyMulticoreLockOverride()
 		else
 			local original = IsMulticoreActivated
 			IsMulticoreActivated = function(...)
-				if multicoreLockedBySavedLevel() then
+				-- The level lock is for the loadout menus only. The in-mission
+				-- ability wheel uses the stock check, so all cores can be cycled.
+				if getPatch("ability_wheel") == nil and multicoreLockedBySavedLevel() then
 					debugLog("multicore activation blocked saved=" .. tostring(getSavedLevel()) .. " need=" .. tostring(getMulticoreUnlockLevel()))
 					return false
 				end
@@ -5982,6 +6024,8 @@ end
 
 -- Overwrite the completion fields of every mission row with the text save.
 -- Every mission stays selectable; the first unfinished one is the current one.
+local nextCampaignMission -- assigned further down
+
 CP_SyncMissionSelectList = function(menu)
 	if menu == nil or type(Engine) ~= "table" then return end
 	local okList, list = pcall(function() return menu.CPMapsList end)
@@ -5994,6 +6038,7 @@ CP_SyncMissionSelectList = function(menu)
 		return ok and value or nil
 	end
 
+	local nextMission = nextCampaignMission()
 	local currentFound = false
 	for i = 1, #list do
 		local item = list[i]
@@ -6019,6 +6064,8 @@ CP_SyncMissionSelectList = function(menu)
 			end
 			if type(item.properties) == "table" then
 				item.properties.classified = false
+				-- Highlight the next mission when the list opens.
+				item.properties.selectIndex = mapId == nextMission
 			end
 		end
 	end
@@ -6072,19 +6119,59 @@ pcall(CP_InstallCPUsermapMissionSelect)
 -- done, but that stat is not saved with mods loaded. Any completed map in the
 -- text save counts instead.
 -- ---------------------------------------------------------------------------
-local CP_MISSION_ORDER = {
-	"cp_mi_eth_prologue",
-	"cp_mi_zurich_newworld",
-	"cp_mi_sing_blackstation",
-	"cp_mi_sing_biodomes",
-	"cp_mi_sing_sgen",
-	"cp_mi_sing_vengeance",
-	"cp_mi_cairo_ramses",
-	"cp_mi_cairo_infection",
-	"cp_mi_cairo_aquifer",
-	"cp_mi_cairo_lotus",
-	"cp_mi_zurich_coalescence",
-}
+-- Stock campaign order, used only when the map table gives no missions.
+-- Built in a function to keep these names out of this file's top-level constants.
+-- The mod tools allow a limited number there; past it the linker crashes silently.
+local FALLBACK_MISSION_ORDER = (function()
+	return {
+		"cp_mi_eth_prologue",
+		"cp_mi_zurich_newworld",
+		"cp_mi_sing_blackstation",
+		"cp_mi_sing_biodomes",
+		"cp_mi_sing_sgen",
+		"cp_mi_sing_vengeance",
+		"cp_mi_cairo_ramses",
+		"cp_mi_cairo_infection",
+		"cp_mi_cairo_aquifer",
+		"cp_mi_cairo_lotus",
+		"cp_mi_zurich_coalescence",
+	}
+end)()
+
+-- Missions in story order from the map table asset (CoD.mapsTable), filtered and
+-- sorted like the stock mission select, so a mod's own map table is followed.
+local missionOrder = nil
+local function getMissionOrder()
+	if missionOrder ~= nil then
+		return missionOrder
+	end
+	local maps = type(CoD.mapsTable) == "table" and CoD.mapsTable or {}
+	local order = {}
+	for mapId, map in pairs(maps) do
+		if type(map) == "table" and type(map.unique_id) == "number" and
+			map.session_mode == Enum.eModes.MODE_CAMPAIGN and
+			map.campaign_mode == Enum.CampaignMode.CAMPAIGNMODE_DEFAULT and
+			map.dlc_pack ~= -1 and map.isSubLevel == false and not map.isSafeHouse and
+			mapId ~= "cp_doa_bo3" and mapId ~= "cp_codfu" then
+			table.insert(order, mapId)
+		end
+	end
+	if #order == 0 then
+		debugLog("mission order: nothing in the map table, using the stock order")
+		return FALLBACK_MISSION_ORDER
+	end
+	table.sort(order, function(a, b) return maps[a].unique_id < maps[b].unique_id end)
+	debugLog("mission order from map table: " .. table.concat(order, ", "))
+	missionOrder = order
+	return order
+end
+
+local function missionCompleted(mapId)
+	local map = type(CoD.mapsTable) == "table" and CoD.mapsTable[mapId] or nil
+	local root = type(map) == "table" and map.rootMapName or nil
+	return completedMapDifficulty(mapId) ~= nil or
+		(root ~= nil and root ~= "" and completedMapDifficulty(root) ~= nil)
+end
 
 local function anyMapCompleted()
 	local leveling = getLevelingModule()
@@ -6096,18 +6183,19 @@ local function anyMapCompleted()
 end
 
 -- The mission after the furthest completed one, read fresh from the text save.
-local function nextCampaignMission()
+nextCampaignMission = function()
 	local leveling = getLevelingModule()
 	if leveling ~= nil and type(leveling.loadCompletedMaps) == "function" then
 		pcall(leveling.loadCompletedMaps, true)
 	end
+	local order = getMissionOrder()
 	local nextIndex = 1
-	for i = 1, #CP_MISSION_ORDER do
-		if completedMapDifficulty(CP_MISSION_ORDER[i]) ~= nil then
+	for i = 1, #order do
+		if missionCompleted(order[i]) then
 			nextIndex = i + 1
 		end
 	end
-	return CP_MISSION_ORDER[math.min(nextIndex, #CP_MISSION_ORDER)]
+	return order[math.min(nextIndex, #order)]
 end
 
 local safehouseGate = nil
@@ -6220,16 +6308,23 @@ local function startLatestMission(menu, element, controller)
 	menu:addElement(LUI.UITimer.newElementTimer(START_POLL_MS, true, poll))
 end
 
-local function resumeStory(original, menu, element, controller, ...)
+-- The stock saved map (or the one queued from a safehouse), and whether there is
+-- nothing left to resume on it.
+local function savedMission()
 	local saved = Engine.GetSavedMapQueuedMap()
 	if saved == nil or saved == "" then
 		saved = Engine.GetSavedMap()
 	end
-	local latest = nextCampaignMission()
 	local stockMap = saved ~= nil and CoD.mapsTable[saved] or nil
 	local mission = type(stockMap) == "table" and stockMap.rootMapName or saved
 	local finished = saved == nil or saved == "" or completedMapDifficulty(mission) ~= nil
-	debugLog("resume story: saved " .. tostring(saved) .. " (" .. tostring(mission) .. ") finished=" ..
+	return saved, finished
+end
+
+local function resumeStory(original, menu, element, controller, ...)
+	local latest = nextCampaignMission()
+	local saved, finished = savedMission()
+	debugLog("resume story: saved " .. tostring(saved) .. " finished=" ..
 		tostring(finished) .. " latest=" .. latest)
 	if finished then
 		return startLatestMission(menu, element, controller)
@@ -6266,6 +6361,70 @@ CP_InstallStartGameButton = function()
 end
 
 pcall(CP_InstallStartGameButton)
+
+-- ---------------------------------------------------------------------------
+-- Preselect the next mission when the campaign menu opens. Stock selects its own
+-- saved map on every entry, just before it closes the lobby spinner, so wait for
+-- the spinner. Done once per entry, so it never fights a later selection.
+-- ---------------------------------------------------------------------------
+CP_WatchCampaignLobby = function(menu)
+	local PRESELECT_DELAY_MS = 100
+	local navModel = Engine.CreateModel(Engine.GetGlobalModel(), "lobbyRoot.lobbyNav")
+	local spinnerModel = Engine.CreateModel(Engine.GetGlobalModel(), "lobbyRoot.spinnerActive")
+	local pending, scheduled = false, false
+
+	local function preselectNextMission()
+		if Engine.IsCampaignModeZombies() or not IsLobbyHost() then
+			return
+		end
+		local mission = nextCampaignMission()
+		if Engine.IsCPInProgress() then
+			-- Resume Story continues an unfinished mission, so leave that one selected.
+			local saved, finished = savedMission()
+			if not finished then
+				debugLog("preselect: keeping unfinished " .. tostring(saved))
+				return
+			end
+		end
+		-- Same calls stock makes on entry. SetMap would also save it to the profile.
+		Engine.GameLobbySetMap(mission)
+		Engine.SetModelValue(Engine.CreateModel(Engine.GetGlobalModel(), "lobbyRoot.selectedMapId"), mission)
+		debugLog("preselect: " .. mission)
+	end
+
+	local function inCampaignMenu()
+		local nav = Engine.GetModelValue(navModel)
+		local targets = LobbyData.UITargets
+		return nav ~= nil and (nav == targets.UI_CPLOBBYONLINE.id or nav == targets.UI_CPLOBBYLANGAME.id)
+	end
+
+	local function check()
+		scheduled = false
+		local spinner = Engine.GetModelValue(spinnerModel)
+		local busy = spinner ~= nil and spinner ~= false and spinner ~= 0
+		if not pending or busy or menu.cpStartPending or not inCampaignMenu() then
+			return
+		end
+		pending = false
+		local ok, err = pcall(preselectNextMission)
+		if not ok then
+			debugLog("preselect failed: " .. tostring(err))
+		end
+	end
+
+	local function schedule()
+		if pending and not scheduled then
+			scheduled = true
+			menu:addElement(LUI.UITimer.newElementTimer(PRESELECT_DELAY_MS, true, check))
+		end
+	end
+
+	menu:subscribeToModel(navModel, function()
+		pending = inCampaignMenu()
+		schedule()
+	end)
+	menu:subscribeToModel(spinnerModel, schedule)
+end
 
 -- Exposed so the leveling module can grant tokens without re-requiring this file.
 CPCustomMenus = CustomMenus
