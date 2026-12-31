@@ -89,6 +89,7 @@ build
 *.scc
 *.dll
 *.ff
+workshop.json
 
 # Visual C++ cache files
 ipch/

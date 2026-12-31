@@ -40,13 +40,12 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
    | `SAVE_PATH` in `leveling.lua`, `DEFAULT_SAVE_PATH` in `custom_menus.lua` | `[[.\players\311210\<YourWorkshopID>\<YourMod>_leveling.txt]]`. Use a folder no other mod uses, or the mods will share one save. It is created if it does not exist |
 
    If you rename the save file, also change the name in `Engine.ReadLocalFile("cp_test_leveling.txt")` in `custom_menus.lua`. Changing the save path later starts players on a new save.
-4. Delete `zone/workshop.json` from your mod. It holds this template's Workshop ID.
-5. Copy the `source_data` and `texture_assets` folders into your Black Ops 3 root folder. They hold the weapons and icon for the test core, and linking fails without them.
-6. Build `T7Overcharged.dll`, which is not included in the repository. You need Visual Studio 2022 or newer with the C++ desktop workload.
+4. Copy the `source_data` and `texture_assets` folders into your Black Ops 3 root folder. They hold the weapons and icon for the test core, and linking fails without them.
+5. Build `T7Overcharged.dll`, which is not included in the repository. You need Visual Studio 2022 or newer with the C++ desktop workload.
    1. In the `T7Overcharged-build` folder, run `tools\premake5 vs2022`.
    2. Open `build\T7Overcharged.sln` and build it as Release, x64.
-   3. Copy `build\bin\x64\Release\T7Overcharged.dll` into `mods\<YourMod>\zone`.
-7. Open the mod tools, select core_mod under your mod, and link it.
+   3. Copy `build\bin\x64\Release\T7Overcharged.dll` into `mods\<YourMod>\zone`. Create the `zone` folder if it is not there.
+6. Open the mod tools, select core_mod under your mod, and link it.
 
 If you link from the command line, run `gdtdb.exe /update` in the `gdtdb` folder first so the new weapons are found.
 
