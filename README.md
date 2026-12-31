@@ -23,10 +23,30 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
 
 ## Usage
 
-1. Create a mod in the black ops 3 mod tools with your desired codename.
-2. drag and drop the contents of the release into the mod directory and choose to replace all.
-3. Copy the `source_data` and `texture_assets` folders from this repository into your Black Ops 3 root folder. They hold the weapons and icon for the test core, and linking fails without them.
-4. Make sure core_mod is selected when compiling.
+1. Clone this repository:
+
+   ```
+   git clone https://github.com/Darkstar6423/Black-ops-3-Moddable-Campaign-Template.git
+   ```
+
+2. Copy the `cp_test` folder into the `mods` folder of your Black Ops 3 install and rename it to your mod's name. The steps below call it `<YourMod>`.
+3. Set your mod's DLL and save paths. They appear in both `ui/leveling/leveling.lua` and `ui/leveling/custom_menus.lua`, and must be the same in both files.
+
+   | Setting | Change it to |
+   | --- | --- |
+   | `modname` | `"<YourMod>"`, exactly as the folder is named |
+   | `filespath` | `[[.\mods\<YourMod>\]]`. While you develop, the DLL is loaded from the `zone` folder inside it |
+   | `workshopid` | Your mod's Workshop ID. The published mod loads the DLL from that Workshop folder, so set it and link again before players use it |
+   | `SAVE_PATH` in `leveling.lua`, `DEFAULT_SAVE_PATH` in `custom_menus.lua` | `[[.\players\311210\<YourWorkshopID>\<YourMod>_leveling.txt]]`. Use a folder no other mod uses, or the mods will share one save. It is created if it does not exist |
+
+   If you rename the save file, also change the name in `Engine.ReadLocalFile("cp_test_leveling.txt")` in `custom_menus.lua`. Changing the save path later starts players on a new save.
+4. Delete `zone/workshop.json` from your mod. It holds this template's Workshop ID.
+5. Copy the `source_data` and `texture_assets` folders into your Black Ops 3 root folder. They hold the weapons and icon for the test core, and linking fails without them.
+6. Build `T7Overcharged.dll`, which is not included in the repository. You need Visual Studio 2022 or newer with the C++ desktop workload.
+   1. In the `T7Overcharged-build` folder, run `tools\premake5 vs2022`.
+   2. Open `build\T7Overcharged.sln` and build it as Release, x64.
+   3. Copy `build\bin\x64\Release\T7Overcharged.dll` into `mods\<YourMod>\zone`.
+7. Open the mod tools, select core_mod under your mod, and link it.
 
 If you link from the command line, run `gdtdb.exe /update` in the `gdtdb` folder first so the new weapons are found.
 
