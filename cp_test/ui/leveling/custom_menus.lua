@@ -1265,31 +1265,6 @@ local function applyCamoKillOverrides()
 		return reqs[class] or reqs.default
 	end
 
-	local function readKillsFromFile(weaponItem)
-		local idx = normalizeIndex(weaponItem)
-		if idx == nil then return nil end
-		local ok, content = pcall(function()
-			if Engine ~= nil and type(Engine.ReadLocalFile) == "function" then
-				return Engine.ReadLocalFile("cp_test_leveling.txt")
-			end
-			return nil
-		end)
-		if not ok or type(content) ~= "string" or content == "" then
-			return nil
-		end
-		local list = string.match(content, "weaponkills=([^\r\n]*)")
-		if type(list) ~= "string" or list == "" then
-			return 0
-		end
-		for pair in string.gmatch(list, "([^,]+)") do
-			local a,b = string.match(pair, "^(%d+):(%d+)$")
-			if a ~= nil and b ~= nil and tonumber(a) == idx then
-				return tonumber(b) or 0
-			end
-		end
-		return 0
-	end
-
 	getKillsForItem = function(weaponItem)
 		local item = normalizeIndex(weaponItem)
 		if not isValidWeaponItem(item) then return nil, 0 end
@@ -1297,9 +1272,6 @@ local function applyCamoKillOverrides()
 		if leveling ~= nil and type(leveling.getWeaponKills) == "function" then
 			local ok, value = pcall(leveling.getWeaponKills, item)
 			if ok then kills = tonumber(value) end
-		end
-		if kills == nil then
-			kills = readKillsFromFile(item)
 		end
 		return item, tonumber(kills) or 0
 	end
