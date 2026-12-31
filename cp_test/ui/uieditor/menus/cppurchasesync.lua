@@ -48,6 +48,9 @@ local function CPPurchaseSyncSend( self, controller )
 		local part = string.sub( list, ( i - 1 ) * chunkSize + 1, i * chunkSize )
 		pcall( Engine.SendMenuResponse, controller or 0, "FullscreenMovie", "part" .. i .. total .. part )
 	end
+	if CPCustomCores ~= nil then
+		pcall( CPCustomCores.sendEquippedCore, controller )
+	end
 	local xp = ""
 	if type( CPLeveling ) == "table" then
 		local best = 0

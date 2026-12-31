@@ -729,6 +729,9 @@ local function createLevelingElements(HudRef)
 	if type(CP_PublishPurchasedItems) == "function" then
 		pcall(CP_PublishPurchasedItems)
 	end
+	if CPCustomCores ~= nil then
+		pcall(CPCustomCores.onHudCreate, HudRef)
+	end
 	debugHud("elements done")
 end
 

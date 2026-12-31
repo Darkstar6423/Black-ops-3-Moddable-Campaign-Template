@@ -14,6 +14,7 @@ rawfile,zm_mod.cfg
 
 
 rawfile,ui/leveling/custom_menus.lua
+rawfile,ui/leveling/custom_cores.lua
 rawfile,ui/leveling/leveling.lua
 rawfile,ui/leveling/leveling_hud.lua
 rawfile,ui/util/T7Overcharged.lua
@@ -27,6 +28,7 @@ rawfile,ui/uieditor/widgets/AAR/CP/PerformanceTab/PerformanceTabWidgetCP.lua
 
 stringtable,ui/leveling/camo_requirements_cp.csv
 stringtable,ui/leveling/challenges.csv
+stringtable,ui/leveling/custom_cores.csv
 stringtable,gamedata/stats/cp/cp_statstable.csv
 
 scriptparsetree,scripts/shared/rank_shared.gsc
@@ -38,4 +40,7 @@ scriptparsetree,scripts/shared/load_shared.gsc
 scriptparsetree,scripts/shared/load_shared.csc
 scriptparsetree,scripts/cp/cp_test_door.gsc
 scriptparsetree,scripts/cp/cp_test_rigs.gsc
+scriptparsetree,scripts/cp/cp_custom_cores.gsc
 
+weapon,cp_custom_speed_boost_cp
+weapon,cp_custom_speed_boost_pro_cp

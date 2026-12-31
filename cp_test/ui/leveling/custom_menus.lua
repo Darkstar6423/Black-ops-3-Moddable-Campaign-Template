@@ -577,6 +577,9 @@ function CP_PublishPurchasedItems(extraIndex)
 			owned[index] = true
 		end
 	end
+	if CPCustomCores ~= nil then
+		pcall(CPCustomCores.appendOwned, owned)
+	end
 	local extra = tonumber(extraIndex)
 	if extra ~= nil and extra >= 0 then
 		owned[extra] = true
@@ -622,6 +625,10 @@ local function applyPurchaseStateOverride()
 	if patchedIsItemPurchased == nil or Engine.IsItemPurchased ~= patchedIsItemPurchased then
 		local original = Engine.IsItemPurchased
 		patchedIsItemPurchased = function(controller, itemIndex, ...)
+			-- Custom core abilities do not exist in the engine's item table.
+			if CPCustomCores ~= nil and CPCustomCores.isCustomIndex(itemIndex) then
+				return savedItemPurchased(tonumber(itemIndex))
+			end
 			local ok, result = pcall(original, controller, itemIndex, ...)
 			if ok and (result == true or result == 1) then
 				return result
@@ -1832,6 +1839,9 @@ local function applyCamoKillOverrides()
 	local installCharacterCustomizationHook
 
 	local function installNewMenuHook()
+		if CPCustomCores == nil then
+			pcall(require, "ui.leveling.custom_cores")
+		end
 		local marker = getPatch("__cp_test_camo_kill_v2_newmenu_hook")
 		if marker ~= nil then
 			if CoD ~= nil and CoD.Menu ~= nil then
@@ -1869,6 +1879,12 @@ local function applyCamoKillOverrides()
 			elseif name == "PersonalizeCharacter" or name == "ChooseHead" then
 				if installCharacterCustomizationHook ~= nil then pcall(installCharacterCustomizationHook) end
 				debugLog("cp_custom_char menu build " .. name)
+			end
+			if CPCustomCores ~= nil then
+				local okCores, errCores = pcall(CPCustomCores.onMenuBuild, name)
+				if not okCores then
+					debugLog("custom cores " .. name .. " err=" .. tostring(errCores))
+				end
 			end
 			if name == "AbilityWheel" then
 				local wheel = orig(menuName)
@@ -2188,9 +2204,16 @@ local function applyMulticoreLockOverride()
 		else
 			local original = IsMulticoreActivated
 			IsMulticoreActivated = function(...)
-				-- The level lock is for the loadout menus only. The in-mission
-				-- ability wheel uses the stock check, so all cores can be cycled.
-				if getPatch("ability_wheel") == nil and multicoreLockedBySavedLevel() then
+				-- Safehouses always have Multi-Core on the ability wheel. The
+				-- loadout menus keep the lock: they only let the player choose
+				-- a core while Multi-Core is off.
+				if getPatch("ability_wheel") ~= nil then
+					local okMap, mapName = pcall(Engine.GetCurrentMap)
+					if okMap and type(mapName) == "string" and string.find(mapName, "_sh_", 1, true) ~= nil then
+						return true
+					end
+				end
+				if multicoreLockedBySavedLevel() then
 					debugLog("multicore activation blocked saved=" .. tostring(getSavedLevel()) .. " need=" .. tostring(getMulticoreUnlockLevel()))
 					return false
 				end
@@ -2462,6 +2485,10 @@ local function applySpendOverrides()
 				debugLog("purchase already saved item=" .. tostring(itemIndex))
 				CP_PublishPurchasedItems(index)
 				return true
+			end
+			if CPCustomCores ~= nil and CPCustomCores.isCustomIndex(index) and not CPCustomCores.canPurchase(index) then
+				debugLog("purchase denied custom item=" .. tostring(itemIndex))
+				return false
 			end
 			local cost = cpKitCost(index)
 			if index ~= nil and CustomMenus.getSavedKits() >= cost then

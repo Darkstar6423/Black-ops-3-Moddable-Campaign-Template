@@ -3,6 +3,7 @@
 #using scripts\shared\callbacks_shared;
 #using scripts\shared\rank_shared;
 #using scripts\shared\util_shared;
+#using scripts\cp\cp_custom_cores;
 #insert scripts\shared\shared.gsh;
 
 #namespace persistence;
@@ -147,6 +148,7 @@ function on_player_connect()
 	self.levelinggranted = 0;
 
 	self thread cp_purchase_listener();
+	self cp_custom_cores::on_player_connect();
 	self.pers["rankxp"] = 0;
 	self.pers["rank"] = 0;
 	ensure_rank_curve();
@@ -335,6 +337,7 @@ function on_player_spawned()
 	self thread watch_upgraded_rigs();
 	self thread watch_loadout_changes();
 	self thread collectible_sync_loop();
+	self cp_custom_cores::on_player_spawned();
 }
 
 // Re-selecting a class at the mobile armory reapplies the loadout through
