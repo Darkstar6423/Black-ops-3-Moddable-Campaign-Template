@@ -40,7 +40,7 @@ The la3k mod is required to use. [la3k](https://wiki.modme.co/wiki/black_ops_3/l
    | `SAVE_PATH` in `leveling.lua`, `DEFAULT_SAVE_PATH` in `custom_menus.lua` | `[[.\players\311210\<YourWorkshopID>\<YourMod>_leveling.txt]]`. Use a folder no other mod uses, or the mods will share one save. It is created if it does not exist |
 
    Changing the save path later starts players on a new save.
-4. Copy the `source_data` and `texture_assets` folders into your Black Ops 3 root folder. They hold the weapons and icon for the test core, and linking fails without them.
+4. Copy the `source_data` and `texture_assets` folders into your Black Ops 3 root folder. They hold the weapons and icon for the test core and the player outfits, helmets and heads, and linking fails without them.
 5. Build `T7Overcharged.dll`, which is not included in the repository. You need Visual Studio 2022 or newer with the C++ desktop workload.
    1. In the `T7Overcharged-build` folder, run `tools\premake5 vs2022`.
    2. Open `build\T7Overcharged.sln` and build it as Release, x64.

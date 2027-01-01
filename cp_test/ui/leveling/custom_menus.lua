@@ -42,6 +42,20 @@ end
 local CustomMenus = {}
 local cachedKits = nil
 
+-- Challenge names and descriptions can be localization keys (CPUI_MEDAL_...). The
+-- game only translates a string that is nothing but the key, so translate it here
+-- before joining it with other text. Plain text is returned unchanged.
+local function cpLocalizeText(value)
+	local text = tostring(value or "")
+	if Engine ~= nil and type(Engine.Localize) == "function" and string.match(text, "^[A-Z0-9_]+$") then
+		local ok, localized = pcall(Engine.Localize, text)
+		if ok and type(localized) == "string" and localized ~= "" then
+			return localized
+		end
+	end
+	return text
+end
+
 local function debugLog(message)
 	if CampaignRank ~= nil and type(CampaignRank.Debug) == "function" then
 		pcall(CampaignRank.Debug, message)
@@ -1965,7 +1979,7 @@ local function applyCamoKillOverrides()
 										area, optionIndex, heroIndex)
 									local text = "Complete a challenge to unlock"
 									if okDef and type(def) == "table" and type(def.name) == "string" and def.name ~= "" then
-										text = "Complete " .. def.name .. " to unlock"
+										text = "Complete " .. cpLocalizeText(def.name) .. " to unlock"
 									end
 									models.unlockDescription = text
 									models.customizationDescription = text
@@ -3308,7 +3322,7 @@ local function cpInstallChallengeMedalNameOverrides()
 				local suffix = "Reward: " .. tostring(xp) .. " XP / " .. tostring(tokens) .. " Unlock Token(s)"
 				local desc = tostring(def.description or "")
 				if desc ~= "" then
-					return desc .. "  [" .. suffix .. "]"
+					return cpLocalizeText(desc) .. "  [" .. suffix .. "]"
 				end
 				return suffix
 			end
@@ -3512,7 +3526,7 @@ local function installMedalCaseDatasource()
 				local desc = tostring(def.description or "")
 				local unlockList = cpFormatCustomizationUnlockList(def.customizationUnlock)
 				if unlockList ~= "" then
-					if desc ~= "" then desc = desc .. "  " end
+					if desc ~= "" then desc = cpLocalizeText(desc) .. "  " end
 					desc = desc .. "[Unlocks: " .. unlockList .. "]"
 				end
 				local function setField(key, value)
@@ -3635,14 +3649,14 @@ local function installChallengeAccoladesDatasource()
 			local details = tostring(def.description or "")
 			if reward ~= "" then
 				if details ~= "" then
-					details = details .. "  [" .. reward .. "]"
+					details = cpLocalizeText(details) .. "  [" .. reward .. "]"
 				else
 					details = reward
 				end
 			end
 			local unlockList = cpFormatCustomizationUnlockList(def.customizationUnlock)
 			if unlockList ~= "" then
-				if details ~= "" then details = details .. "  " end
+				if details ~= "" then details = cpLocalizeText(details) .. "  " end
 				details = details .. "[Unlocks: " .. unlockList .. "]"
 			end
 			local item = {}
@@ -6202,6 +6216,12 @@ local safehouseAction = nil
 
 -- Safe to call repeatedly: the stock files may load after this one.
 CP_InstallSafehouseButton = function()
+	-- The campaign menu shows the Prologue outfit until a mission is done, see
+	-- show_prologue_body() in _character_customization.csc.
+	if type(Engine.SetDvar) == "function" then
+		pcall(Engine.SetDvar, "cp_test_show_prologue_body", anyMapCompleted() and "0" or "1")
+	end
+
 	if type(HighestMapReachedGreaterThan) == "function" and HighestMapReachedGreaterThan ~= safehouseGate then
 		local original = HighestMapReachedGreaterThan
 		safehouseGate = function(controller, mapIndex, ...)

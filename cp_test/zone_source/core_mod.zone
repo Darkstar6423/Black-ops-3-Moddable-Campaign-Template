@@ -38,9 +38,16 @@ scriptparsetree,scripts/shared/persistance_challenge.gsc
 scriptparsetree,scripts/shared/persistence.csc
 scriptparsetree,scripts/shared/load_shared.gsc
 scriptparsetree,scripts/shared/load_shared.csc
+scriptparsetree,scripts/shared/_character_customization.csc
 scriptparsetree,scripts/cp/cp_test_door.gsc
 scriptparsetree,scripts/cp/cp_test_rigs.gsc
 scriptparsetree,scripts/cp/cp_custom_cores.gsc
 
 weapon,cp_custom_speed_boost_cp
 weapon,cp_custom_speed_boost_pro_cp
+
+// campaign outfits, helmets and heads (source_data/cp_custom_outfits.gdt)
+// cp_outfit_refs lists the stock effects and sounds the table uses, so they are referenced instead of packed again
+ignore,cp_outfit_refs
+ignore_missing_shipped,cp_outfit_refs
+customizationtable,cp_character_customization
