@@ -2007,6 +2007,62 @@ local function applyCamoKillOverrides()
 		return wrapped
 	end
 
+	-- Face menu: stock will not select an entry whose "disabled" model is true, but
+	-- shows nothing on it, so dim the face and add the stock lock icon.
+	local function wrapFacePrepare(originalPrepare)
+		return function(...)
+			local items = originalPrepare(...)
+			for _, item in ipairs(type(items) == "table" and items or {}) do
+				if type(item.models) == "table" then
+					local ok, locked = pcall(CP_IsFaceLocked, item.models.name)
+					item.models.disabled = ok and locked == true
+				end
+			end
+			return items
+		end
+	end
+
+	local function installFaceLocks()
+		local widget = CoD.chooseFaceOption
+		if type(widget) == "table" and type(widget.new) == "function" and widget.__cp_face_lock ~= true then
+			local originalNew = widget.new
+			widget.new = function(...)
+				local self = originalNew(...)
+				pcall(function()
+					local icon = LUI.UIImage.new()
+					icon:setLeftRight(false, false, -16, 16)
+					icon:setTopBottom(false, false, -21, 21)
+					icon:setImage(RegisterImage("uie_t7_menu_cac_iconlock"))
+					icon:setAlpha(0)
+					self:addElement(icon)
+					self.cpFaceLock = icon
+					self:linkToElementModel(self, "disabled", true, function(model)
+						local locked = Engine.GetModelValue(model) == true
+						icon:setAlpha(locked and 1 or 0)
+						if self.CharacterHeadExtraCamRender0 ~= nil then
+							self.CharacterHeadExtraCamRender0:setAlpha(locked and 0.3 or 1)
+						end
+					end)
+					LUI.OverrideFunction_CallOriginalSecond(self, "close", function()
+						icon:close()
+					end)
+				end)
+				return self
+			end
+			widget.__cp_face_lock = true
+		end
+
+		local ds = type(DataSources) == "table" and DataSources.HeroFaceButtonList or nil
+		if type(ds) == "table" and ds.__cp_face_lock ~= true and CoD.CCUtility ~= nil
+			and type(CoD.CCUtility.HeadListPrepare) == "function" and DataSourceHelpers ~= nil then
+			-- Patched in place, the engine keeps the table it was first given.
+			ds.prepare = DataSourceHelpers.ListSetup("HeroFaceButtonList",
+				wrapFacePrepare(CoD.CCUtility.HeadListPrepare), true).prepare
+			ds.__cp_face_lock = true
+			debugLog("face lock installed")
+		end
+	end
+
 	installCharacterCustomizationHook = function()
 		if CoD == nil then
 			return
@@ -2039,6 +2095,7 @@ local function applyCamoKillOverrides()
 		-- bypass all item locks.
 		pcall(CP_InstallWardrobeVisibility)
 		pcall(CP_InstallChallengeCustomizationUnlocks)
+		pcall(installFaceLocks)
 
 		if CoD.CCUtility ~= nil and type(CoD.CCUtility.HeroOptionsListPrepare) == "function" then
 			local wrappedPrepare = CoD.CCUtility.HeroOptionsListPrepare
@@ -2803,9 +2860,17 @@ end
 local function cpFormatCustomizationUnlockList(value)
 	local text = tostring(value or "")
 	if text == "" or text == "customization_unlock" then return "" end
-	text = text:gsub("[;|]", ",")
-	text = text:gsub("%s*,%s*", ", ")
-	return text
+	-- Each name can be a localization key. An outfit and its helmet often share one
+	-- name, so the same text is listed once.
+	local names, seen = {}, {}
+	for token in text:gmatch("[^,;|]+") do
+		local name = cpLocalizeText((token:gsub("^%s+", ""):gsub("%s+$", "")))
+		if name ~= "" and not seen[name] then
+			seen[name] = true
+			names[#names + 1] = name
+		end
+	end
+	return table.concat(names, ", ")
 end
 
 local function cpIsChallengeDefComplete(def)
@@ -2835,6 +2900,18 @@ CP_IsCustomizationTokenUnlocked = function(token)
 	local tokens = cpGetCompletedCustomizationTokens()
 	if tokens["all"] == true then return true end
 	return tokens[normalized] == true
+end
+
+-- Faces are free unless a challenge names them in customization_unlock. Outfits and
+-- helmets work the other way round: all but the first are locked until unlocked.
+CP_IsFaceLocked = function(faceName)
+	local normalized = cpNormalizeCustomizationToken(faceName)
+	if normalized == "" then return false end
+	local named = false
+	for _, def in pairs(loadChallengeDefs()) do
+		if cpSplitCustomizationTokens(def.customizationUnlock)[normalized] == true then named = true end
+	end
+	return named and not CP_IsCustomizationTokenUnlocked(faceName)
 end
 
 local function cpFindCustomizationUnlockChallenge(token, completedOnly)
@@ -3438,7 +3515,7 @@ local function installChallengeMedalsDatasource()
 				local unlockList = cpFormatCustomizationUnlockList(def.customizationUnlock)
 				if unlockList ~= "" then
 					if reward ~= "" then reward = reward .. "  " end
-					reward = reward .. "[Unlocks: " .. unlockList .. "]"
+					reward = reward .. "[Customization: " .. unlockList .. "]"
 				end
 				local medalIndexModel = Engine.CreateModel(model, "medalIndex")
 				if medalIndexModel ~= nil then
@@ -3527,7 +3604,7 @@ local function installMedalCaseDatasource()
 				local unlockList = cpFormatCustomizationUnlockList(def.customizationUnlock)
 				if unlockList ~= "" then
 					if desc ~= "" then desc = cpLocalizeText(desc) .. "  " end
-					desc = desc .. "[Unlocks: " .. unlockList .. "]"
+					desc = desc .. "[Customization: " .. unlockList .. "]"
 				end
 				local function setField(key, value)
 					local okM, fieldModel = pcall(Engine.CreateModel, model, key)
@@ -3657,7 +3734,7 @@ local function installChallengeAccoladesDatasource()
 			local unlockList = cpFormatCustomizationUnlockList(def.customizationUnlock)
 			if unlockList ~= "" then
 				if details ~= "" then details = cpLocalizeText(details) .. "  " end
-				details = details .. "[Unlocks: " .. unlockList .. "]"
+				details = details .. "[Customization: " .. unlockList .. "]"
 			end
 			local item = {}
 			item.models = {}

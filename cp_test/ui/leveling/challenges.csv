@@ -8,7 +8,7 @@ id,count,material,name,description,xp,tokens,weapon,isMedal,customization_unlock
 7,1,t7_icon_achievement_safehouse_07,CPUI_MEDAL_ALL_WEAPON_UNLOCKS,CPUI_MEDAL_ALL_WEAPON_UNLOCKS_REQ,5000,3,,1,
 8,1,t7_icon_achievement_safehouse_08,CPUI_MEDAL_COMPLETE_ON_REALISTIC,CPUI_MEDAL_COMPLETE_ON_REALISTIC_REQ,5000,1,,1,
 9,1,t7_icon_achievement_safehouse_09,CPUI_MEDAL_COMPLETE_ON_VETERAN,CPUI_MEDAL_COMPLETE_ON_VETERAN_REQ,5000,1,,1,body:3;helmet:3
-10,2000,t7_icon_achievement_safehouse_10,CPUI_MEDAL_GRIM_REAPER,CPUI_MEDAL_GRIM_REAPER_REQ,8000,3,,1,body:2;helmet:2
+10,2000,t7_icon_achievement_safehouse_10,CPUI_MEDAL_GRIM_REAPER,CPUI_MEDAL_GRIM_REAPER_REQ,8000,3,,1,CPUI_OUTFIT_ENDGAME;CPUI_OUTFIT_ENDGAME
 11,1,t7_icon_achievement_safehouse_11,CPUI_MEDAL_NO_DEATHS,CPUI_MEDAL_NO_DEATHS_REQ,,,,1,
 12,1,t7_icon_achievement_safehouse_12,CPUI_MEDAL_TRAINING_SIM,CPUI_MEDAL_TRAINING_SIM_REQ,,,,1,
 ,,,,,,,,,
@@ -20,4 +20,4 @@ id,count,material,name,description,xp,tokens,weapon,isMedal,customization_unlock
 ,,,,,,,,,
 ,,,,,,,,,
 ,,,,,,,,,
-20,1,uie_explosion,Shock&Awe,Kill 5 enemies with one use of the Concussive Wave,5000,2,hero_bowlauncher,0,
+20,1,uie_explosion,Shock&Awe,Kill 5 enemies with one use of the Concussive Wave,5000,2,hero_bowlauncher,0,Test Outfit;Test Helmet;Test Head
